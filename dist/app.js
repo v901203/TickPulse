@@ -24,13 +24,10 @@ let drawings = {};
 try { drawings = JSON.parse(localStorage.getItem('pulse-drawings')) || {}; } catch {}
 let drawContext;
 let restoringDrawings = false;
-let average = true;
-let subpane;
 let stopLive;
 let stopSnapshot;
 let personalKey = '';
 let resultLimit = 50;
-let overlayIndicator;
 const drawingSteps = {segment:2,horizontalStraightLine:1,rayLine:2,priceLine:1,fibonacciLine:2,parallelStraightLine:3,straightLine:2,horizontalRayLine:2,verticalStraightLine:1,priceChannelLine:3,priceRectangle:2,priceMeasure:2};
 let candleHovered = false;
 const isLive = symbol => symbol.market === '加密';
@@ -266,10 +263,103 @@ function renderGroups() {
     renderSymbols();
   });
 }
-function updateIndicator() {
-  if (subpane) chart.removeIndicator(subpane);
-  subpane = $('indicator').value ? chart.createIndicator($('indicator').value) : undefined;
+function loadIndicatorSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('pulse-indicators'));
+    if (Array.isArray(saved?.main) && Array.isArray(saved?.panes)) return saved;
+  } catch {}
+  return {main:['MA'],panes:['VOL']};
 }
+const indicatorSettings = loadIndicatorSettings();
+const indicatorPanes = new Map();
+const mainCandidates = ['MA','EMA','SMA','BOLL','SAR','BBI','DMA'];
+const displayNames = {MA:'MA 均線',EMA:'EMA 指數均線',BOLL:'BOLL 布林通道',VOL:'VOL 成交量',RSI:'RSI 相對強弱',MACD:'MACD 指數平滑異同均線',KDJ:'KDJ 隨機指標'};
+function setupIndicators() {
+  const supported = klinecharts.getSupportedIndicators();
+  for (const [target, placement, candidates] of [
+    ['mainIndicators','main',mainCandidates.filter(name => supported.includes(name))],
+    ['paneIndicators','panes',supported.filter(name => !mainCandidates.includes(name)).sort()]
+  ]) {
+    for (const name of candidates) {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = indicatorSettings[placement].includes(name);
+      const toggle = enabled => {
+        if (placement === 'main') {
+          if (enabled) chart.createIndicator(name,true,{id:'candle_pane'});
+          else chart.removeIndicator('candle_pane',name);
+        } else {
+          if (enabled) indicatorPanes.set(name,chart.createIndicator(name));
+          else {
+            const pane = indicatorPanes.get(name);
+            if (pane) chart.removeIndicator(pane);
+            indicatorPanes.delete(name);
+          }
+          $('chart').style.minHeight = indicatorPanes.size > 2 ? (380 + indicatorPanes.size * 112)+'px' : '';
+        }
+      };
+      if (input.checked) toggle(true);
+      input.addEventListener('change',() => {
+        toggle(input.checked);
+        indicatorSettings[placement] = indicatorSettings[placement].filter(value => value !== name);
+        if (input.checked) indicatorSettings[placement].push(name);
+        try { localStorage.setItem('pulse-indicators',JSON.stringify(indicatorSettings)); } catch {}
+      });
+      label.append(input,displayNames[name] || name);
+      $(target).append(label);
+    }
+  }
+}
+function renderDrawingManager() {
+  const list = $('drawingList');
+  list.replaceChildren();
+  const items = Object.entries(drawings[drawContext] || {});
+  if (!items.length) {
+    list.textContent = '這張圖目前沒有畫線';
+    return;
+  }
+  for (const [index,[id,item]] of items.entries()) {
+    const row = document.createElement('div');
+    row.className = 'drawingRow';
+    const label = document.createElement('strong');
+    label.textContent = (drawingLabel(item.name) || item.name) + ' ' + (index+1);
+    row.append(label);
+    const action = (text,callback) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.setAttribute('aria-label',label.textContent+' '+text);
+      button.addEventListener('click',callback);
+      row.append(button);
+    };
+    action(item.visible === false ? '顯示' : '隱藏',() => {
+      item.visible = item.visible === false;
+      chart.overrideOverlay({id,visible:item.visible});
+      saveDrawings();
+      renderDrawingManager();
+    });
+    action(item.lock ? '解鎖' : '鎖定',() => {
+      item.lock = !item.lock;
+      chart.overrideOverlay({id,lock:item.lock});
+      saveDrawings();
+      renderDrawingManager();
+    });
+    action('刪除',() => {
+      chart.removeOverlay({id});
+      renderDrawingManager();
+    });
+    list.append(row);
+  }
+}
+const drawingLabel = name => [...$('draw').options].find(option => option.value === name)?.textContent;
+for (const [button,dialog] of [['indicatorSettings','indicatorDialog'],['manageDrawings','drawingDialog']]) {
+  $(button).addEventListener('click',() => {
+    if (dialog === 'drawingDialog') renderDrawingManager();
+    $(dialog).showModal();
+  });
+}
+
 function saveDrawings() {
   try { localStorage.setItem('pulse-drawings',JSON.stringify(drawings)); } catch {}
 }
@@ -278,7 +368,7 @@ function drawingConfig(name, id) {
   const save = ({overlay}) => {
     if (!restoringDrawings && overlay.points.length === drawingSteps[name]) {
       drawings[key] ??= {};
-      drawings[key][id] = {name,points:overlay.points.map(({timestamp,value}) => ({timestamp,value}))};
+      drawings[key][id] = {name,points:overlay.points.map(({timestamp,value}) => ({timestamp,value})),lock:overlay.lock,visible:overlay.visible};
       saveDrawings();
     }
     return false;
@@ -308,7 +398,7 @@ function reloadDrawings() {
   drawContext = selected.code + ':' + period;
   for (const [id,item] of Object.entries(drawings[drawContext] || {})) {
     if (!Object.hasOwn(drawingSteps,item?.name) || !Array.isArray(item.points)) continue;
-    chart.createOverlay({...drawingConfig(item.name,id),points:item.points},'candle_pane');
+    chart.createOverlay({...drawingConfig(item.name,id),points:item.points,lock:Boolean(item.lock),visible:item.visible !== false},'candle_pane');
   }
   restoringDrawings = false;
 }
@@ -326,19 +416,7 @@ function clearDrawings() {
   updateDrawingRail();
   $('chartHint').textContent = chartHint;
 }
-$('indicator').addEventListener('change',updateIndicator);
-$('overlayIndicator').addEventListener('change',() => {
-  if (overlayIndicator) chart.removeIndicator('candle_pane',overlayIndicator);
-  overlayIndicator = $('overlayIndicator').value;
-  if (overlayIndicator) chart.createIndicator(overlayIndicator,true,{id:'candle_pane'});
-});
 $('search').addEventListener('input',() => { resultLimit = 50; renderSymbols(); });
-$('ma').addEventListener('click',() => {
-  average = !average;
-  if (average) chart.createIndicator('MA',true,{id:'candle_pane'});
-  else chart.removeIndicator('candle_pane','MA');
-  $('ma').setAttribute('aria-pressed',String(average));
-});
 $('chartType').addEventListener('change',() => chart.setStyles({candle:{type:$('chartType').value}}));
 $('axis').addEventListener('change',() => chart.setStyles({yAxis:{type:$('axis').value}}));
 $('spacing').addEventListener('input',() => chart.setBarSpace(Number($('spacing').value)));
@@ -357,7 +435,12 @@ $('draw').addEventListener('change',() => {
   if (!value) { $('chartHint').textContent = chartHint; return; }
   $('chartHint').textContent = '在主圖選擇 ' + drawingSteps[value] + ' 個點';
   const id = crypto.randomUUID();
-  drawing = chart.createOverlay(drawingConfig(value,id),'candle_pane');
+  drawing = chart.createOverlay({...drawingConfig(value,id),mode:$('magnet').getAttribute('aria-pressed') === 'true' ? 'weak_magnet' : 'normal'},'candle_pane');
+});
+$('magnet').addEventListener('click',() => {
+  const enabled = $('magnet').getAttribute('aria-pressed') !== 'true';
+  $('magnet').setAttribute('aria-pressed',String(enabled));
+  if (drawing) chart.overrideOverlay({id:drawing,mode:enabled ? 'weak_magnet' : 'normal'});
 });
 const shortcuts = {'':'⌖',segment:'╱',horizontalStraightLine:'━',verticalStraightLine:'┃',rayLine:'↗',fibonacciLine:'≋',priceChannelLine:'⫽',priceRectangle:'▱',priceMeasure:'↔',clear:'×'};
 for (const [tool,glyph] of Object.entries(shortcuts)) {
@@ -404,12 +487,11 @@ window.addEventListener('beforeinstallprompt',event => {
   };
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
-chart.createIndicator('MA',true,{id:'candle_pane'});
 chart.subscribeAction('onCrosshairChange', event => {
   candleHovered = Boolean(event?.kLineData);
   showCandle(event?.kLineData || data.at(-1));
 });
-updateIndicator();
+setupIndicators();
 showSymbol();
 renderPeriods();
 renderGroups();
