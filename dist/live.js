@@ -299,7 +299,7 @@ function watchFugleQuote(code,key,onSnapshot,onStatus) {
         return;
       }
       const fresh = !quote.isClose && Math.abs(Date.now()-timestamp) < 30000;
-      onSnapshot({trade,timestamp},formatTime.format(timestamp),fresh);
+      onSnapshot({trade,timestamp,previousClose:quote.previousClose},formatTime.format(timestamp),fresh);
       shown = true;
     } catch {
       if (!controller.signal.aborted) onStatus(shown ? '富果更新中斷，保留上一筆成交' : '暫時無法連線到富果');

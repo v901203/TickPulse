@@ -29,6 +29,8 @@ let drawContext;
 let restoringDrawings = false;
 let stopLive;
 let stopSnapshot;
+const quoteRows = new Map();
+const lastQuotes = new Map();
 let personalKey = '';
 let usKey = '';
 const nyseArcaEtfs = new Set(['SPY']);
@@ -85,10 +87,17 @@ function updateSnapshot() {
   $('personalQuote').textContent = personalKey ? '中斷富果' : '個人即時報價';
   if (selected.market !== '台股') return;
   $('twseLink').href = 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
+  $('snapshotMove').textContent = '';
   $('snapshotPrice').textContent = personalKey ? '富果 · 連線中' : '盤中成交快照';
   $('snapshotTime').textContent = personalKey ? '等待報價' : '在證交所頁查看即時報價';
   const show = (snapshot,time,fresh) => {
     $('snapshotPrice').textContent = snapshot.trade === null ? '本次快照未揭示成交價' : (fresh?'最新成交 ':'最後成交 ') + format(snapshot.trade);
+    const base = snapshot.previousClose;
+    const delta = Number.isFinite(snapshot.trade) && Number.isFinite(base) && base > 0 ? snapshot.trade-base : null;
+    const percent = delta === null ? null : delta/base*100;
+    $('snapshotMove').textContent = delta === null ? '較昨收 —' : '較昨收 '+signed(delta)+' ('+signed(percent)+'%)';
+    $('snapshotMove').className = delta ? tone(delta) : '';
+    if (Number.isFinite(snapshot.trade)) updateListQuote(selected.code,snapshot.trade,delta,percent,time);
     $('snapshotTime').textContent = (personalKey?'富果 · ':'') + time + '（台北時間）';
   };
   const status = (message,invalid) => {
@@ -189,6 +198,7 @@ function showSymbol() {
   $('connectUs').textContent = usKey ? '切回免金鑰圖表' : '連接原生圖表';
   $('refreshUs').hidden = !usKey;
   const setQuote = (latest,delta,percent) => {
+    if (live) updateListQuote(selected.code,latest,delta,percent,'24h · '+new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}));
     $('price').textContent = format(latest);
     $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%)' + (live ? ' · 24h' : us ? ' · '+period+'線' : ' · 盤後') : '';
     $('change').className = tone(percent);
@@ -243,7 +253,22 @@ function pickSymbol(symbol) {
   renderPeriods();
   renderSymbols();
 }
+function updateListQuote(code,price,delta,percent,caption) {
+  const quote = {price,delta,percent,caption};
+  lastQuotes.set(code,quote);
+  paintListQuote(quoteRows.get(code),quote);
+}
+function paintListQuote(cells,quote) {
+  if (!cells || !quote) return;
+  cells.numeric.firstChild.textContent = format(quote.price);
+  cells.status.textContent = quote.caption;
+  for (const [cell,value,suffix] of [[cells.delta,quote.delta,''],[cells.percent,quote.percent,'%']]) {
+    cell.className = 'movement' + (Number.isFinite(value) && value !== 0 ? ' '+tone(value) : '');
+    cell.textContent = Number.isFinite(value) ? signed(value)+suffix : '—';
+  }
+}
 function renderSymbols() {
+  quoteRows.clear();
   const query = $('search').value.trim().toLowerCase();
   const matches = instruments.filter(symbol => {
     const inGroup = group === '全部' || symbol.market === group || (group === '自選' && favorites.has(symbol.code));
@@ -292,7 +317,10 @@ function renderSymbols() {
       cell.textContent = Number.isFinite(value) ? (value === 0 ? format(value) : signed(value)) + suffix : '—';
       return cell;
     };
-    pick.append(identity,numeric,movement(symbol.delta),movement(symbol.percent,'%'));
+    const cells = {numeric,status,delta:movement(symbol.delta),percent:movement(symbol.percent,'%')};
+    quoteRows.set(symbol.code,cells);
+    paintListQuote(cells,lastQuotes.get(symbol.code));
+    pick.append(identity,numeric,cells.delta,cells.percent);
     pick.addEventListener('click',() => pickSymbol(symbol));
     row.append(star,pick);
     $('symbols').append(row);
@@ -323,6 +351,23 @@ const indicatorSettings = loadIndicatorSettings();
 const indicatorPanes = new Map();
 const mainCandidates = ['MA','EMA','SMA','BOLL','SAR','BBI','DMA'];
 const displayNames = {MA:'MA 均線',EMA:'EMA 指數均線',BOLL:'BOLL 布林通道',VOL:'VOL 成交量',RSI:'RSI 相對強弱',MACD:'MACD 指數平滑異同均線',KDJ:'KDJ 隨機指標'};
+const favoriteIndicators = new Set(Array.isArray(indicatorSettings.favorites) ? indicatorSettings.favorites : []);
+function filterIndicators() {
+  const query = $('indicatorSearch').value.trim().toLowerCase();
+  const filter = $('indicatorFilter').value;
+  let visible = 0;
+  let active = 0;
+  for (const row of document.querySelectorAll('.indicatorEntry')) {
+    const checked = row.querySelector('input').checked;
+    if (checked) active++;
+    row.hidden = !row.textContent.toLowerCase().includes(query) ||
+      (filter === 'active' && !checked) || (filter === 'favorite' && !favoriteIndicators.has(row.dataset.name));
+    if (!row.hidden) visible++;
+  }
+  $('indicatorCount').textContent = '顯示 '+visible+' 項 · 已開啟 '+active+' 項';
+}
+$('indicatorFilter').addEventListener('change',filterIndicators);
+$('indicatorSearch').addEventListener('input',filterIndicators);
 function setupIndicators() {
   const supported = klinecharts.getSupportedIndicators();
   for (const [target, placement, candidates] of [
@@ -351,12 +396,33 @@ function setupIndicators() {
       if (input.checked) toggle(true);
       input.addEventListener('change',() => {
         toggle(input.checked);
+        filterIndicators();
         indicatorSettings[placement] = indicatorSettings[placement].filter(value => value !== name);
         if (input.checked) indicatorSettings[placement].push(name);
         try { localStorage.setItem('pulse-indicators',JSON.stringify(indicatorSettings)); } catch {}
       });
       label.append(input,displayNames[name] || name);
-      $(target).append(label);
+      const row = document.createElement('div');
+      row.className = 'indicatorEntry';
+      row.dataset.name = name;
+      const star = document.createElement('button');
+      star.type = 'button';
+      star.setAttribute('aria-label','收藏 '+name);
+      function refreshStar() {
+        star.textContent = favoriteIndicators.has(name) ? '★' : '☆';
+        star.setAttribute('aria-pressed',String(favoriteIndicators.has(name)));
+      }
+      refreshStar();
+      star.addEventListener('click',() => {
+        if (favoriteIndicators.has(name)) favoriteIndicators.delete(name);
+        else favoriteIndicators.add(name);
+        indicatorSettings.favorites = [...favoriteIndicators];
+        try { localStorage.setItem('pulse-indicators',JSON.stringify(indicatorSettings)); } catch {}
+        refreshStar();
+        filterIndicators();
+      });
+      row.append(label,star);
+      $(target).append(row);
     }
   }
 }
@@ -405,6 +471,7 @@ const drawingLabel = name => [...$('draw').options].find(option => option.value 
 for (const [button,dialog] of [['indicatorSettings','indicatorDialog'],['manageDrawings','drawingDialog']]) {
   $(button).addEventListener('click',() => {
     if (dialog === 'drawingDialog') renderDrawingManager();
+    else filterIndicators();
     $(dialog).showModal();
   });
 }
