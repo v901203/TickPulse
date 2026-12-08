@@ -1,9 +1,9 @@
-﻿# 盤勢 Pulse
+# 盤勢 Pulse
 
-使用 KLineChart 9.8.12 的多市場看盤網站與 PWA。台股、美股和加密資產皆使用內建示範資料。
+KLineChart 9.8.12 看盤網站與 PWA。Kraken 提供 BTC/USD、ETH/USD、SOL/USD 的歷史 K 線、即時成交價與串流 K 棒。臺灣證券交易所提供 2330、2317、2454、0050 的盤後日線，應用程式彙整週線與月線。
 
 ## 本機啟動
 
-從這個目錄執行 `python -m http.server 8765 --directory dist`，再開啟 <http://localhost:8765>。部署時可直接使用 `dist/`，其中已包含圖表引擎。PWA 需要 HTTPS 或 localhost。在手機瀏覽器的選單選擇加入主畫面或安裝應用程式。
+在這個目錄執行 `python -m http.server 8765 --directory dist`，再開啟 <http://localhost:8765>。本機網站可直接使用。手機可在 HTTPS 網站加入主畫面。
 
-自選清單儲存在目前瀏覽器。CSV 匯出目前商品與週期的 OHLCV。切換商品或週期會清除目前畫線。
+技術分析包含主圖疊加指標、副圖指標、四種圖型與線性、對數、百分比價格軸。使用滑桿縮放時間軸，拖曳右側價格軸調整高度，雙擊價格軸重設。畫線按商品與週期儲存在目前瀏覽器。CSV 匯出目前商品與週期的 OHLCV，時間為 UTC。自選清單儲存在目前瀏覽器。

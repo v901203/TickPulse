@@ -1,20 +1,16 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const instruments = [
-  ['2330','台積電','台股','TWD',1085], ['2317','鴻海','台股','TWD',172],
-  ['2454','聯發科','台股','TWD',1380], ['0050','元大台灣50','台股','TWD',64],
-  ['AAPL','Apple','美股','USD',231], ['NVDA','NVIDIA','美股','USD',141],
-  ['MSFT','Microsoft','美股','USD',421], ['SPY','S&P 500 ETF','美股','USD',601],
-  ['BTC','Bitcoin','加密','USD',95120], ['ETH','Ethereum','加密','USD',3110],
-  ['SOL','Solana','加密','USD',152]
-].map(([code,name,market,currency,base], seed) => ({code,name,market,currency,base,seed}));
-const periods = {'1日':1,'1週':7,'1月':30};
-const groups = ['全部','自選','台股','美股','加密'];
+  ['BTC','Bitcoin','加密','USD'], ['ETH','Ethereum','加密','USD'], ['SOL','Solana','加密','USD'],
+  ['2330','台積電','台股','TWD'], ['2317','鴻海','台股','TWD'],
+  ['2454','聯發科','台股','TWD'], ['0050','元大台灣50','台股','TWD']
+].map(([code,name,market,currency]) => ({code,name,market,currency}));
+const groups = ['全部','自選','台股','加密'];
 const dateFormatter = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
 const format = number => number.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const signed = number => (number >= 0 ? '+' : '') + format(number);
 const tone = number => number >= 0 ? 'up' : 'down';
-let favorites = new Set(['2330','AAPL','BTC']);
+let favorites = new Set(['2330','BTC']);
 try {
   const saved = JSON.parse(localStorage.getItem('pulse-favorites'));
   if (Array.isArray(saved)) favorites = new Set(saved);
@@ -24,11 +20,42 @@ let period = '1日';
 let group = '全部';
 let data = [];
 let drawing = null;
+let drawings = {};
+try { drawings = JSON.parse(localStorage.getItem('pulse-drawings')) || {}; } catch {}
+let drawContext;
+let restoringDrawings = false;
 let average = true;
 let subpane;
+let stopLive;
+let overlayIndicator;
+const drawingSteps = {segment:2,horizontalStraightLine:1,rayLine:2,priceLine:1,fibonacciLine:2,parallelStraightLine:3,straightLine:2,horizontalRayLine:2,verticalStraightLine:1,priceChannelLine:3,priceRectangle:2,priceMeasure:2};
+let candleHovered = false;
+const isLive = symbol => symbol.market === '加密';
+const chartHint = '捲動縮放 · 拖曳右側價格軸調整高度 · 雙擊價格軸重設';
+function twoPointOverlay(name, figures) {
+  klinecharts.registerOverlay({
+    name,totalStep:3,needDefaultPointFigure:true,needDefaultXAxisFigure:true,needDefaultYAxisFigure:true,
+    createPointFigures:args => args.coordinates.length < 2 ? [] : figures(args)
+  });
+}
+twoPointOverlay('priceRectangle',({coordinates:[first,second]}) => ({
+  type:'rect',
+  attrs:{x:Math.min(first.x,second.x),y:Math.min(first.y,second.y),width:Math.abs(first.x-second.x),height:Math.abs(first.y-second.y)},
+  styles:{style:'stroke_fill',color:'#638fff29',borderColor:'#87aaff',borderSize:1}
+}));
+twoPointOverlay('priceMeasure',({coordinates:[first,second],overlay}) => {
+  const [start,end] = overlay.points;
+  if (!Number.isFinite(start?.value) || !Number.isFinite(end?.value)) return [];
+  const difference = end.value - start.value;
+  const percent = start.value ? ' (' + signed(difference / start.value * 100) + '%)' : '';
+  return [
+    {type:'line',attrs:{coordinates:[first,second]}},
+    {type:'text',attrs:{x:second.x,y:second.y - 14,text:signed(difference) + percent,align:'center'}}
+  ];
+});
 const rise = '#ff758e';
 const fall = '#37cda2';
-const chart = klinecharts.init('chart', {timezone:'Asia/Taipei',styles:{
+const chart = klinecharts.init('chart', {timezone:'Asia/Taipei',layout:[{type:'candle',options:{axisOptions:{scrollZoomEnabled:true}}}],styles:{
   grid:{horizontal:{color:'#26344a'},vertical:{color:'#26344a'}},
   candle:{bar:{upColor:rise,downColor:fall,upBorderColor:rise,downBorderColor:fall,upWickColor:rise,downWickColor:fall},tooltip:{showRule:'none'}},
   indicator:{bars:[{upColor:rise,downColor:fall,noChangeColor:'#8090aa'}]},
@@ -36,74 +63,50 @@ const chart = klinecharts.init('chart', {timezone:'Asia/Taipei',styles:{
   yAxis:{axisLine:{color:'#26344a'},tickText:{color:'#a4b2c8'}}
 }});
 new ResizeObserver(() => chart.resize()).observe($('chart'));
-function makeDaily(symbol) {
-  let randomState = 97 + symbol.seed * 3853;
-  const random = () => {
-    randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
-    return randomState / 4294967296;
-  };
-  const day = 86400000;
-  const rows = [];
-  let price = symbol.base * .75;
-  for (let daysAgo = 950; daysAgo >= 0; daysAgo--) {
-    const timestamp = Date.UTC(2026,11,7,6) - daysAgo * day;
-    const weekday = new Date(timestamp).getUTCDay();
-    if (symbol.market !== '加密' && (weekday === 0 || weekday === 6)) continue;
-    const open = price * (.994 + random() * .012);
-    const trend = .00045 + Math.sin(daysAgo / 18 + symbol.seed) * .004;
-    const close = open * (1 + trend + (random() - .5) * .046);
-    const high = Math.max(open,close) * (1 + random() * .013);
-    const low = Math.min(open,close) * (1 - random() * .013);
-    const volume = Math.round(10000 + random() * 650000 + Math.abs(close / open - 1) * 14000000);
-    rows.push({timestamp,open,high,low,close,volume});
-    price = close;
-  }
-  const scale = symbol.base / price;
-  return rows.map(row => ({...row,open:row.open * scale,high:row.high * scale,low:row.low * scale,close:row.close * scale}));
-}
-const histories = new Map(instruments.map(symbol => [symbol.code,makeDaily(symbol)]));
-function getSeries(symbol) {
-  const daily = histories.get(symbol.code);
-  if (period === '1日') return daily;
-  const bars = new Map();
-  for (const day of daily) {
-    const date = new Date(day.timestamp);
-    const key = period === '1週'
-      ? day.timestamp - ((date.getUTCDay() + 6) % periods[period]) * 86400000
-      : Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1,6);
-    const bar = bars.get(key);
-    if (bar) {
-      bar.high = Math.max(bar.high,day.high);
-      bar.low = Math.min(bar.low,day.low);
-      bar.close = day.close;
-      bar.volume += day.volume;
-    } else bars.set(key,{...day,timestamp:key});
-  }
-  return [...bars.values()];
-}
-function quote(symbol) {
-  const daily = histories.get(symbol.code);
-  const latest = daily.at(-1).close;
-  const previous = daily.at(-2).close;
-  return {latest, delta:latest - previous, percent:(latest / previous - 1) * 100};
-}
 function showCandle(row) {
   if (!row) return;
-  const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],['量',Math.round(row.volume).toLocaleString()]];
-  $('ohlc').innerHTML = '<span>' + dateFormatter.format(row.timestamp) + '</span>' + values.map(([label,value]) => '<span>'+label+' <b>'+value+'</b></span>').join('');
+  const time = period.endsWith('分') || period.endsWith('時')
+    ? new Date(row.timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})
+    : dateFormatter.format(row.timestamp);
+  const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],['量',row.volume.toLocaleString('en-US',{maximumFractionDigits:4})]];
+  $('ohlc').innerHTML = '<span>' + time + '</span>' + values.map(([label,value]) => '<span>'+label+' <b>'+value+'</b></span>').join('');
 }
 function showSymbol() {
-  const {latest,delta,percent} = quote(selected);
+  stopLive?.();
+  reloadDrawings();
+  stopLive = undefined;
+  candleHovered = false;
   $('instrument').textContent = selected.name + ' · ' + selected.code;
   $('exchange').textContent = selected.market + ' / ' + selected.currency;
-  $('price').textContent = format(latest);
-  $('change').textContent = signed(delta) + ' (' + signed(percent) + '%)';
-  $('change').className = tone(percent);
-  data = getSeries(selected);
+  const live = isLive(selected);
+  const setQuote = (latest,delta,percent) => {
+    $('price').textContent = format(latest);
+    $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%)' + (live ? ' · 24h' : ' · 盤後') : '';
+    $('change').className = tone(percent);
+  };
+  data = [];
   chart.applyNewData(data);
-  chart.setBarSpace(period === '1月' ? 12 : 7);
+  chart.setBarSpace(Number($('spacing').value));
   chart.scrollToRealTime();
-  showCandle(data.at(-1));
+  $('ohlc').replaceChildren();
+  $('export').disabled = true;
+  $('price').textContent = '—';
+  $('change').textContent = '';
+  const subscribe = live ? watchKraken : watchTwse;
+  stopLive = subscribe(selected.code,period,rows => {
+      const previous = data;
+      data = rows;
+      const last = previous.at(-1);
+      const next = rows.at(-1);
+      if (last && next && previous[0].timestamp === rows[0].timestamp &&
+          ((previous.length === rows.length && last.timestamp === next.timestamp) ||
+           (previous.length + 1 === rows.length && last.timestamp === rows.at(-2).timestamp))) {
+        if (next.timestamp !== last.timestamp) chart.updateData(rows.at(-2));
+        chart.updateData(next);
+      } else chart.applyNewData(rows);
+      $('export').disabled = !rows.length;
+      if (!candleHovered) showCandle(next);
+  },setQuote,status => { $('feed').textContent = status; });
 }
 function listButtons(node, labels, current, select) {
   node.replaceChildren(...labels.map(label => {
@@ -115,17 +118,18 @@ function listButtons(node, labels, current, select) {
   }));
 }
 function renderPeriods() {
-  listButtons($('periods'), Object.keys(periods), period, value => {
+  listButtons($('periods'), isLive(selected) ? Object.keys(krakenIntervals) : twseIntervals, period, value => {
     period = value;
-    clearDrawings();
     showSymbol();
     renderPeriods();
   });
 }
 function pickSymbol(symbol) {
-  if (selected !== symbol) clearDrawings();
+  if (selected === symbol) return;
   selected = symbol;
+  if (!isLive(selected) && !twseIntervals.includes(period)) period = '1日';
   showSymbol();
+  renderPeriods();
   renderSymbols();
 }
 function renderSymbols() {
@@ -142,7 +146,6 @@ function renderSymbols() {
     $('symbols').append(empty);
   }
   for (const symbol of matches) {
-    const {latest,percent} = quote(symbol);
     const row = document.createElement('div');
     row.className = 'symbol' + (selected === symbol ? ' selected' : '');
     const star = document.createElement('button');
@@ -159,7 +162,7 @@ function renderSymbols() {
     const pick = document.createElement('button');
     pick.className = 'pick';
     pick.setAttribute('aria-current',String(selected === symbol));
-    pick.innerHTML = '<span><b>'+symbol.code+'</b><small>'+symbol.name+'</small></span><span class="numeric">'+format(latest)+'<small><span class="'+tone(percent)+'">'+signed(percent)+'%</span></small></span>';
+    pick.innerHTML = '<span><b>'+symbol.code+'</b><small>'+symbol.name+'</small></span><span class="numeric">'+(isLive(symbol) ? 'Kraken<small>即時</small>' : '證交所<small>盤後</small>')+'</span>';
     pick.addEventListener('click',() => pickSymbol(symbol));
     row.append(star,pick);
     $('symbols').append(row);
@@ -172,26 +175,67 @@ function renderGroups() {
     renderSymbols();
   });
 }
-for (const [code,title] of [['2330','台股 · 台積電'],['SPY','美股 · S&P 500 ETF'],['BTC','加密 · 比特幣']]) {
-  const symbol = instruments.find(item => item.code === code);
-  const {latest,percent} = quote(symbol);
-  const card = document.createElement('button');
-  card.className = 'overview';
-  card.innerHTML = '<small>'+title+'</small><span class="'+tone(percent)+'">'+signed(percent)+'%</span><strong>'+format(latest)+'</strong>';
-  card.addEventListener('click', () => pickSymbol(symbol));
-  $('overview').append(card);
-}
 function updateIndicator() {
   if (subpane) chart.removeIndicator(subpane);
   subpane = $('indicator').value ? chart.createIndicator($('indicator').value) : undefined;
 }
+function saveDrawings() {
+  try { localStorage.setItem('pulse-drawings',JSON.stringify(drawings)); } catch {}
+}
+function drawingConfig(name, id) {
+  const key = drawContext;
+  const save = ({overlay}) => {
+    if (!restoringDrawings && overlay.points.length === drawingSteps[name]) {
+      drawings[key] ??= {};
+      drawings[key][id] = {name,points:overlay.points.map(({timestamp,value}) => ({timestamp,value}))};
+      saveDrawings();
+    }
+    return false;
+  };
+  return {
+    name,id,onPressedMoveEnd:save,
+    onDrawEnd:event => {
+      save(event);
+      drawing = null;
+      $('draw').value = '';
+      $('chartHint').textContent = '畫線已儲存';
+      return false;
+    },
+    onRemoved:() => {
+      if (!restoringDrawings && drawings[key]?.[id]) {
+        delete drawings[key][id];
+        saveDrawings();
+      }
+      return false;
+    }
+  };
+}
+function reloadDrawings() {
+  restoringDrawings = true;
+  clearDrawings();
+  drawContext = selected.code + ':' + period;
+  for (const [id,item] of Object.entries(drawings[drawContext] || {})) {
+    if (!Object.hasOwn(drawingSteps,item?.name) || !Array.isArray(item.points)) continue;
+    chart.createOverlay({...drawingConfig(item.name,id),points:item.points},'candle_pane');
+  }
+  restoringDrawings = false;
+}
 function clearDrawings() {
   chart.removeOverlay();
+  if (!restoringDrawings) {
+    delete drawings[drawContext];
+    saveDrawings();
+  }
   drawing = null;
   $('draw').value = '';
-  $('chartHint').textContent = '捲動縮放 · 拖曳瀏覽 · 手機可雙指縮放';
+  $('chartHint').textContent = chartHint;
 }
 $('indicator').addEventListener('change',updateIndicator);
+$('overlayIndicator').addEventListener('change',() => {
+  if (overlayIndicator) chart.removeIndicator('candle_pane',overlayIndicator);
+  overlayIndicator = $('overlayIndicator').value;
+  if (overlayIndicator) chart.createIndicator(overlayIndicator,true,{id:'candle_pane'});
+});
 $('search').addEventListener('input',renderSymbols);
 $('ma').addEventListener('click',() => {
   average = !average;
@@ -199,27 +243,31 @@ $('ma').addEventListener('click',() => {
   else chart.removeIndicator('candle_pane','MA');
   $('ma').setAttribute('aria-pressed',String(average));
 });
-$('fit').addEventListener('click',() => { chart.setBarSpace(period === '1月' ? 12 : 7); chart.scrollToRealTime(); });
+$('chartType').addEventListener('change',() => chart.setStyles({candle:{type:$('chartType').value}}));
+$('axis').addEventListener('change',() => chart.setStyles({yAxis:{type:$('axis').value}}));
+$('spacing').addEventListener('input',() => chart.setBarSpace(Number($('spacing').value)));
+$('fit').addEventListener('click',() => {
+  $('spacing').value = period === '1月' ? '12' : '7';
+  chart.setBarSpace(Number($('spacing').value));
+  chart.scrollToRealTime();
+});
+$('chartHint').textContent = chartHint;
 $('draw').addEventListener('change',() => {
   if (drawing) chart.removeOverlay({id:drawing});
   drawing = null;
   const value = $('draw').value;
   if (value === 'clear') { clearDrawings(); return; }
-  if (!value) { $('chartHint').textContent = '捲動縮放 · 拖曳瀏覽 · 手機可雙指縮放'; return; }
-  $('chartHint').textContent = value === 'segment' ? '在主圖選兩個點畫趨勢線' : '在主圖選一個價位畫水平線';
-  drawing = chart.createOverlay({name:value,paneId:'candle_pane',onDrawEnd:() => {
-    drawing = null;
-    $('draw').value = '';
-    $('chartHint').textContent = '已完成畫線';
-    return false;
-  }});
+  if (!value) { $('chartHint').textContent = chartHint; return; }
+  $('chartHint').textContent = '在主圖選擇 ' + drawingSteps[value] + ' 個點';
+  const id = crypto.randomUUID();
+  drawing = chart.createOverlay(drawingConfig(value,id),'candle_pane');
 });
 $('export').addEventListener('click',() => {
-  const rows = data.map(row => [dateFormatter.format(row.timestamp),...['open','high','low','close'].map(key => row[key].toFixed(2)),row.volume].join(','));
+  const rows = data.map(row => [new Date(row.timestamp).toISOString(),...['open','high','low','close'].map(key => row[key].toFixed(2)),row.volume].join(','));
   const url = URL.createObjectURL(new Blob(['\ufeffdate,open,high,low,close,volume\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = selected.code + '-' + period + '-demo.csv';
+  anchor.download = selected.code + '-' + period + (isLive(selected) ? '-kraken.csv' : '-twse.csv');
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 });
@@ -233,7 +281,10 @@ window.addEventListener('beforeinstallprompt',event => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
 chart.createIndicator('MA',true,{id:'candle_pane'});
-chart.subscribeAction('onCrosshairChange', event => showCandle(event?.kLineData || data.at(-1)));
+chart.subscribeAction('onCrosshairChange', event => {
+  candleHovered = Boolean(event?.kLineData);
+  showCandle(event?.kLineData || data.at(-1));
+});
 updateIndicator();
 showSymbol();
 renderPeriods();
