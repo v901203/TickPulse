@@ -31,6 +31,7 @@ let stopLive;
 let stopSnapshot;
 let personalKey = '';
 let usKey = '';
+const nyseArcaEtfs = new Set(['SPY']);
 let resultLimit = 50;
 const drawingSteps = {segment:2,horizontalStraightLine:1,rayLine:2,priceLine:1,fibonacciLine:2,parallelStraightLine:3,straightLine:2,horizontalRayLine:2,verticalStraightLine:1,priceChannelLine:3,priceRectangle:2,priceMeasure:2};
 let candleHovered = false;
@@ -137,6 +138,44 @@ window.addEventListener('pagehide',() => {
   }
 });
 window.addEventListener('pageshow',event => { if (event.persisted) updateSnapshot(); });
+function configureUsPreview(us) {
+  const showPreview = us && !usKey;
+  const host = $('usPreview');
+  document.querySelector('.terminal').classList.toggle('us-preview',showPreview);
+  host.hidden = !showPreview;
+  $('draw').disabled = showPreview;
+  $('manageDrawings').disabled = showPreview;
+  $('magnet').disabled = showPreview;
+  $('fit').disabled = showPreview;
+  $('indicatorSettings').disabled = showPreview || !$('mainIndicators').childElementCount;
+  if (!us) {
+    host.replaceChildren();
+    return false;
+  }
+  const exchange = nyseArcaEtfs.has(selected.code) ? 'AMEX' : 'NASDAQ';
+  const ticker = exchange + ':' + selected.code;
+  $('usExternal').href = 'https://www.tradingview.com/symbols/' + exchange + '-' + selected.code + '/';
+  $('usSource').textContent = showPreview ? 'TradingView 美股圖表' : 'Twelve Data 原生圖表';
+  $('usNote').textContent = showPreview ? '免金鑰 · 報價時效依交易所' : '支援盤勢 Pulse 自訂指標、畫線與 CSV';
+  if (!showPreview) {
+    host.replaceChildren();
+    return false;
+  }
+  const query = new URLSearchParams({
+    symbol:ticker, interval:{'1日':'D','1週':'W','1月':'M'}[period], theme:'light',style:'1',
+    locale:'zh_TW',timezone:'America/New_York',hideideas:'1',hidesidetoolbar:'0',symboledit:'0'
+  });
+  const url = 'https://s.tradingview.com/widgetembed/?' + query;
+  if (host.firstElementChild?.src !== url) {
+    const frame = document.createElement('iframe');
+    frame.title = selected.code + ' TradingView 美股圖表';
+    frame.sandbox = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.src = url;
+    host.replaceChildren(frame);
+  }
+  return true;
+}
 function showSymbol() {
   stopLive?.();
   reloadDrawings();
@@ -147,7 +186,7 @@ function showSymbol() {
   const live = isLive(selected);
   const us = isUs(selected);
   $('usPanel').hidden = !us;
-  $('connectUs').textContent = usKey ? '中斷美股' : '連接美股';
+  $('connectUs').textContent = usKey ? '切回免金鑰圖表' : '連接原生圖表';
   $('refreshUs').hidden = !usKey;
   const setQuote = (latest,delta,percent) => {
     $('price').textContent = format(latest);
@@ -163,7 +202,7 @@ function showSymbol() {
   $('price').textContent = '—';
   $('change').textContent = '';
   updateSnapshot();
-  if (us && !usKey) { $('feed').textContent = '美股 · 等待連接'; return; }
+  if (configureUsPreview(us)) { $('feed').textContent = '美股 · TradingView'; return; }
   const subscribe = us ? (code,period,...handlers) => watchUsStock(code,period,usKey,...handlers) : live ? watchKraken : watchTwse;
   stopLive = subscribe(selected.code,period,rows => {
       const previous = data;
@@ -520,14 +559,14 @@ window.addEventListener('pagehide',() => {
   if (usKey) { usKey = ''; if (isUs(selected)) stopLive?.(); }
 });
 window.addEventListener('pageshow',event => { if (event.persisted && isUs(selected)) showSymbol(); });
-showSymbol();
-renderPeriods();
-renderGroups();
-renderSymbols();
 try { setupIndicators(); } catch (error) {
   $('indicatorSettings').disabled = true;
   console.error('Indicator initialization failed',error);
 }
+showSymbol();
+renderPeriods();
+renderGroups();
+renderSymbols();
 loadTwseCatalog().then(catalog => {
   const existing = new Map(instruments.map(symbol => [symbol.code,symbol]));
   for (const symbol of catalog) {
