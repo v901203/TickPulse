@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b111b"><meta name="description" content="盤勢 Pulse 多市場互動看盤工作台"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><link rel="stylesheet" href="./style.css"><title>盤勢 Pulse · 看盤工作台</title></head>
+<body><header><div class="brand"><span class="mark">▥</span>盤勢 <b>PULSE</b></div><div class="topright"><span class="badge">● 示範行情</span><button id="install" hidden>安裝 App</button></div></header>
+<main><section class="intro"><div><h1>看盤工作台</h1><p>一次掌握台股、美股與加密資產</p></div><button id="export">下載 CSV</button></section>
+<section id="overview" aria-label="市場摘要"></section>
+<div class="workspace"><section class="panel terminal"><div class="quote"><div><div id="exchange" class="sub"></div><h2 id="instrument"></h2></div><div class="quoteprice"><strong id="price"></strong><div id="change"></div></div></div>
+<div id="ohlc" class="ohlc"></div><div class="toolbar"><div id="periods" class="group" aria-label="週期"></div><div class="group"><select id="indicator" aria-label="技術指標"><option value="VOL">成交量</option><option>MACD</option><option>RSI</option><option>KDJ</option><option value="">隱藏副圖</option></select><button id="ma" aria-pressed="true">均線</button><select id="draw" aria-label="繪圖工具"><option value="">繪圖工具</option><option value="segment">趨勢線</option><option value="horizontalStraightLine">水平線</option><option value="clear">清除畫線</option></select><button id="fit" title="回到最新 K 線">回到最新</button></div></div>
+<div id="chart" aria-label="互動 K 線圖"></div><p id="chartHint" role="status" class="chartfoot">捲動縮放 · 拖曳瀏覽 · 手機可雙指縮放</p></section>
+<aside class="panel watch"><div class="watchhead"><h2>商品清單</h2><input id="search" type="search" aria-label="搜尋商品" placeholder="搜尋代號或名稱"></div><div id="markets" class="group filters"></div><div class="columns"><span>商品</span><span>價格 / 漲跌</span></div><div id="symbols"></div></aside></div>
+<footer>行情與成交量為程式產生的示範資料。<span>圖表引擎 <a href="https://github.com/klinecharts/KLineChart">KLineChart</a></span></footer></main>
+<script src="./klinecharts.min.js" defer></script><script src="./app.js" defer></script></body></html>
