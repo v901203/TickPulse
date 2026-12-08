@@ -320,3 +320,39 @@ function watchFugleQuote(code,key,onSnapshot,onStatus) {
     document.removeEventListener('visibilitychange',visibility);
   };
 }
+const usIntervals = {'1日':'1day','1週':'1week','1月':'1month'};
+function watchUsStock(code,period,key,onCandles,onQuote,onStatus) {
+  const controller = new AbortController();
+  onStatus('Twelve Data · 載入美股');
+  async function load() {
+    const query = new URLSearchParams({symbol:code,interval:usIntervals[period],outputsize:'300',country:'United States'});
+    const response = await fetch('https://api.twelvedata.com/time_series?'+query,{
+      headers:{Authorization:'apikey '+key},cache:'no-store',redirect:'error',
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])
+    });
+    const payload = await response.json();
+    if (controller.signal.aborted) return;
+    const errorCode = Number(payload.code || response.status);
+    if ([401,403].includes(errorCode)) { onStatus('Twelve Data · 金鑰無效或方案未開放'); return; }
+    if (errorCode === 429) { onStatus('Twelve Data · 已達查詢上限'); return; }
+    if (!response.ok || payload.meta?.symbol !== code || payload.meta.currency !== 'USD' || !Array.isArray(payload.values)) {
+      onStatus('Twelve Data · 暫無此商品資料');
+      return;
+    }
+    const rows = payload.values.flatMap(item => {
+      const timestamp = Date.parse(item.datetime+'T12:00:00Z');
+      const {open,high,low,close,volume} = item;
+      const prices = [open,high,low,close].map(Number);
+      if (!Number.isFinite(timestamp) || !prices.every(value => Number.isFinite(value) && value > 0)) return [];
+      return [{timestamp,open:prices[0],high:prices[1],low:prices[2],close:prices[3],volume:Number(volume)||0}];
+    }).sort((a,b) => a.timestamp-b.timestamp);
+    if (!rows.length) { onStatus('Twelve Data · 暫無 K 線'); return; }
+    onCandles(rows);
+    const close = rows.at(-1).close;
+    const previous = rows.at(-2)?.close;
+    onQuote(close,previous ? close-previous : null,previous ? (close/previous-1)*100 : null);
+    onStatus('Twelve Data · 美股 '+period+'線');
+  }
+  load().catch(() => { if (!controller.signal.aborted) onStatus('Twelve Data · 暫時無法連線'); });
+  return () => controller.abort();
+}

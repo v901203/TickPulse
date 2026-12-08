@@ -2,6 +2,8 @@
 
 使用 KLineChart 9.8.12 的看盤網站與 PWA。Kraken 提供 BTC/USD、ETH/USD、SOL/USD 的真實歷史 K 線、成交價與串流 K 棒。臺灣證券交易所提供上市商品清單、盤後收盤價、日線，應用程式彙整週線與月線。
 
+美股支援 AAPL、NVDA、TSLA、MSFT、GOOGL、AMZN、META、SPY、QQQ 的日、週、月 K 線。選取美股後使用個人 Twelve Data 金鑰連線，由瀏覽器直接查詢。金鑰只留在當前頁面。資料覆蓋與更新時效依方案而定。
+
 ## 本機啟動
 
 在這個目錄執行 `npm start`，開啟 <http://127.0.0.1:8765/> 即可使用。Node.js 需支援 fetch 和 AbortSignal.any。服務只監聽本機，無須登入。

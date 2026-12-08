@@ -3,9 +3,12 @@ const $ = id => document.getElementById(id);
 const instruments = [
   ['BTC','Bitcoin','加密','USD'], ['ETH','Ethereum','加密','USD'], ['SOL','Solana','加密','USD'],
   ['2330','台積電','台股','TWD'], ['2317','鴻海','台股','TWD'],
-  ['2454','聯發科','台股','TWD'], ['0050','元大台灣50','台股','TWD']
+  ['2454','聯發科','台股','TWD'], ['0050','元大台灣50','台股','TWD'],
+  ['AAPL','Apple','美股','USD'], ['NVDA','NVIDIA','美股','USD'], ['TSLA','Tesla','美股','USD'],
+  ['MSFT','Microsoft','美股','USD'], ['GOOGL','Alphabet','美股','USD'], ['AMZN','Amazon','美股','USD'],
+  ['META','Meta','美股','USD'], ['SPY','S&P 500 ETF','美股','USD'], ['QQQ','Nasdaq 100 ETF','美股','USD']
 ].map(([code,name,market,currency]) => ({code,name,market,currency}));
-const groups = ['全部','自選','台股','加密'];
+const groups = ['全部','自選','台股','美股','加密'];
 const dateFormatter = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
 const format = number => number.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const signed = number => (number >= 0 ? '+' : '') + format(number);
@@ -27,10 +30,12 @@ let restoringDrawings = false;
 let stopLive;
 let stopSnapshot;
 let personalKey = '';
+let usKey = '';
 let resultLimit = 50;
 const drawingSteps = {segment:2,horizontalStraightLine:1,rayLine:2,priceLine:1,fibonacciLine:2,parallelStraightLine:3,straightLine:2,horizontalRayLine:2,verticalStraightLine:1,priceChannelLine:3,priceRectangle:2,priceMeasure:2};
 let candleHovered = false;
 const isLive = symbol => symbol.market === '加密';
+const isUs = symbol => symbol.market === '美股';
 const chartHint = '捲動縮放 · 拖曳右側價格軸調整高度 · 雙擊價格軸重設';
 function twoPointOverlay(name, figures) {
   klinecharts.registerOverlay({
@@ -75,9 +80,9 @@ function updateSnapshot() {
   stopSnapshot?.();
   stopSnapshot = undefined;
   const live = isLive(selected);
-  $('snapshot').hidden = live;
+  $('snapshot').hidden = selected.market !== '台股';
   $('personalQuote').textContent = personalKey ? '中斷富果' : '個人即時報價';
-  if (live) return;
+  if (selected.market !== '台股') return;
   $('twseLink').href = 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
   $('snapshotPrice').textContent = personalKey ? '富果 · 連線中' : '盤中成交快照';
   $('snapshotTime').textContent = personalKey ? '等待報價' : '在證交所頁查看即時報價';
@@ -140,9 +145,13 @@ function showSymbol() {
   $('instrument').textContent = selected.name + ' · ' + selected.code;
   $('exchange').textContent = selected.market + ' / ' + selected.currency;
   const live = isLive(selected);
+  const us = isUs(selected);
+  $('usPanel').hidden = !us;
+  $('connectUs').textContent = usKey ? '中斷美股' : '連接美股';
+  $('refreshUs').hidden = !usKey;
   const setQuote = (latest,delta,percent) => {
     $('price').textContent = format(latest);
-    $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%)' + (live ? ' · 24h' : ' · 盤後') : '';
+    $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%)' + (live ? ' · 24h' : us ? ' · '+period+'線' : ' · 盤後') : '';
     $('change').className = tone(percent);
   };
   data = [];
@@ -154,7 +163,8 @@ function showSymbol() {
   $('price').textContent = '—';
   $('change').textContent = '';
   updateSnapshot();
-  const subscribe = live ? watchKraken : watchTwse;
+  if (us && !usKey) { $('feed').textContent = '美股 · 等待連接'; return; }
+  const subscribe = us ? (code,period,...handlers) => watchUsStock(code,period,usKey,...handlers) : live ? watchKraken : watchTwse;
   stopLive = subscribe(selected.code,period,rows => {
       const previous = data;
       data = rows;
@@ -233,9 +243,9 @@ function renderSymbols() {
     identity.append(code,name);
     const numeric = document.createElement('span');
     numeric.className = 'numeric';
-    numeric.textContent = isLive(symbol) ? 'Kraken' : symbol.close ? format(symbol.close) : '證交所';
+    numeric.textContent = isLive(symbol) ? 'Kraken' : isUs(symbol) ? 'Twelve Data' : symbol.close ? format(symbol.close) : '證交所';
     const status = document.createElement('small');
-    status.textContent = isLive(symbol) ? '即時' : symbol.date ? symbol.date + ' 盤後' : '盤後';
+    status.textContent = isLive(symbol) ? '即時' : isUs(symbol) ? '歷史 K 線' : symbol.date ? symbol.date + ' 盤後' : '盤後';
     numeric.append(status);
     const movement = (value,suffix='') => {
       const cell = document.createElement('span');
@@ -474,7 +484,7 @@ $('export').addEventListener('click',() => {
   const url = URL.createObjectURL(new Blob(['\ufeffdate,open,high,low,close,volume\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = selected.code + '-' + period + (isLive(selected) ? '-kraken.csv' : '-twse.csv');
+  anchor.download = selected.code + '-' + period + (isLive(selected) ? '-kraken.csv' : isUs(selected) ? '-twelvedata.csv' : '-twse.csv');
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 });
@@ -491,11 +501,33 @@ chart.subscribeAction('onCrosshairChange', event => {
   candleHovered = Boolean(event?.kLineData);
   showCandle(event?.kLineData || data.at(-1));
 });
-setupIndicators();
+$('connectUs').addEventListener('click',() => {
+  if (usKey) { usKey = ''; showSymbol(); }
+  else $('usDialog').showModal();
+});
+$('usCancel').addEventListener('click',() => $('usDialog').close());
+$('usDialog').addEventListener('close',() => { $('usKey').value = ''; });
+$('usSubmit').addEventListener('click',() => {
+  const key = $('usKey').value.trim();
+  if (!key) { $('usKey').focus(); return; }
+  usKey = key;
+  $('usKey').value = '';
+  $('usDialog').close();
+  showSymbol();
+});
+$('refreshUs').addEventListener('click',showSymbol);
+window.addEventListener('pagehide',() => {
+  if (usKey) { usKey = ''; if (isUs(selected)) stopLive?.(); }
+});
+window.addEventListener('pageshow',event => { if (event.persisted && isUs(selected)) showSymbol(); });
 showSymbol();
 renderPeriods();
 renderGroups();
 renderSymbols();
+try { setupIndicators(); } catch (error) {
+  $('indicatorSettings').disabled = true;
+  console.error('Indicator initialization failed',error);
+}
 loadTwseCatalog().then(catalog => {
   const existing = new Map(instruments.map(symbol => [symbol.code,symbol]));
   for (const symbol of catalog) {
