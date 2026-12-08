@@ -130,16 +130,21 @@ function watchTwse(code, period, onCandles, onQuote, onStatus) {
   let loaded = 0;
   onStatus('證交所 · 載入日線');
   async function loadMonth(date) {
-    const query = new URLSearchParams({date,stockNo:code,response:'json'});
-    const response = await fetch('https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?' + query,
+    const index = code === 'TAIEX';
+    const query = new URLSearchParams({date,response:'json'});
+    if (!index) query.set('stockNo',code);
+    const path = index ? 'TAIEX/MI_5MINS_HIST' : 'afterTrading/STOCK_DAY';
+    const response = await fetch('https://www.twse.com.tw/rwd/zh/'+path+'?' + query,
       {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])});
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const payload = await response.json();
     if (!Array.isArray(payload.data)) return [];
     const value = text => Number(text.replaceAll(',',''));
-    return payload.data.flatMap(([date,volume,,open,high,low,close]) => {
+    return payload.data.flatMap(fields => {
+      const [date,open,high,low,close] = index ? fields : [fields[0],...fields.slice(3,7)];
       const [roc,month,day] = date.split('/').map(Number);
-      const row = {timestamp:Date.UTC(roc+1911,month-1,day,6),open:value(open),high:value(high),low:value(low),close:value(close),volume:value(volume)};
+      const row = {timestamp:Date.UTC(roc+1911,month-1,day,6),open:value(open),high:value(high),low:value(low),close:value(close)};
+      if (!index) row.volume = value(fields[1]);
       return Object.values(row).every(Number.isFinite) ? [row] : [];
     });
   }
@@ -164,7 +169,7 @@ function watchTwse(code, period, onCandles, onQuote, onStatus) {
         bar.high = Math.max(bar.high,row.high);
         bar.low = Math.min(bar.low,row.low);
         bar.close = row.close;
-        bar.volume += row.volume;
+        if (Number.isFinite(row.volume)) bar.volume += row.volume;
       } else buckets.set(timestamp,{...row,timestamp});
     }
     onCandles([...buckets.values()]);

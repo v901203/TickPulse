@@ -15,11 +15,12 @@ async function getSnapshot(code) {
   if (recent && Date.now() < recent.expires) return recent.request;
   const request = (async () => {
     const url = new URL('https://mis.twse.com.tw/stock/api/getStockInfo.jsp');
-    url.search = new URLSearchParams({ex_ch:'tse_'+code+'.tw',json:'1'});
+    const channel = code === 'TAIEX' ? 't00' : code;
+    url.search = new URLSearchParams({ex_ch:'tse_'+channel+'.tw',json:'1'});
     const response = await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});
     if (!response.ok) throw new Error('MIS HTTP '+response.status);
     const payload = await response.json();
-    const row = payload.msgArray?.find(item=>item.c===code);
+    const row = payload.msgArray?.find(item=>item.c===channel);
     const timestamp = Number(row?.tlong);
     if (!row || !Number.isFinite(timestamp) || timestamp <= 0) return null;
     return {code,timestamp,trade:price(row.z),previousClose:price(row.y)};
@@ -38,7 +39,7 @@ createServer(async (request,response) => {
     const url = new URL(request.url,'http://127.0.0.1:'+port);
     if (url.pathname === '/api/twse-snapshot') {
       const code = url.searchParams.get('code');
-      if (!/^\d{4,6}[A-Z]?$/.test(code || '')) {
+      if (code !== 'TAIEX' && !/^\d{4,6}[A-Z]?$/.test(code || '')) {
         response.writeHead(400).end();
         return;
       }

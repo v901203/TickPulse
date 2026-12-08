@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const instruments = [
   ['BTC','Bitcoin','加密','USD'], ['ETH','Ethereum','加密','USD'], ['SOL','Solana','加密','USD'],
-  ['2330','台積電','台股','TWD'], ['2317','鴻海','台股','TWD'],
+  ['TAIEX','台灣大盤（加權指數）','台股','點'], ['2330','台積電','台股','TWD'], ['2317','鴻海','台股','TWD'],
   ['2454','聯發科','台股','TWD'], ['0050','元大台灣50','台股','TWD'],
   ['AAPL','Apple','美股','USD'], ['NVDA','NVIDIA','美股','USD'], ['TSLA','Tesla','美股','USD'],
   ['MSFT','Microsoft','美股','USD'], ['GOOGL','Alphabet','美股','USD'], ['AMZN','Amazon','美股','USD'],
@@ -76,7 +76,7 @@ function showCandle(row) {
   const time = period.endsWith('分') || period.endsWith('時')
     ? new Date(row.timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})
     : dateFormatter.format(row.timestamp);
-  const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],['量',row.volume.toLocaleString('en-US',{maximumFractionDigits:4})]];
+  const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],['量',row.volume?.toLocaleString('en-US',{maximumFractionDigits:4}) ?? '—']];
   $('ohlc').innerHTML = '<span>' + time + '</span>' + values.map(([label,value]) => '<span>'+label+' <b>'+value+'</b></span>').join('');
 }
 function updateSnapshot() {
@@ -84,12 +84,14 @@ function updateSnapshot() {
   stopSnapshot = undefined;
   const live = isLive(selected);
   $('snapshot').hidden = selected.market !== '台股';
+  const index = selected.code === 'TAIEX';
+  $('personalQuote').hidden = index;
   $('personalQuote').textContent = personalKey ? '中斷富果' : '個人即時報價';
   if (selected.market !== '台股') return;
-  $('twseLink').href = 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
+  $('twseLink').href = index ? 'https://mis.twse.com.tw/stock/index.jsp' : 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
   $('snapshotMove').textContent = '';
-  $('snapshotPrice').textContent = personalKey ? '富果 · 連線中' : '盤中成交快照';
-  $('snapshotTime').textContent = personalKey ? '等待報價' : '在證交所頁查看即時報價';
+  $('snapshotPrice').textContent = personalKey && !index ? '富果 · 連線中' : '盤中成交快照';
+  $('snapshotTime').textContent = personalKey && !index ? '等待報價' : '在證交所頁查看即時報價';
   const show = (snapshot,time,fresh) => {
     $('snapshotPrice').textContent = snapshot.trade === null ? '本次快照未揭示成交價' : (fresh?'最新成交 ':'最後成交 ') + format(snapshot.trade);
     const base = snapshot.previousClose;
@@ -98,7 +100,7 @@ function updateSnapshot() {
     $('snapshotMove').textContent = delta === null ? '較昨收 —' : '較昨收 '+signed(delta)+' ('+signed(percent)+'%)';
     $('snapshotMove').className = delta ? tone(delta) : '';
     if (Number.isFinite(snapshot.trade)) updateListQuote(selected.code,snapshot.trade,delta,percent,time);
-    $('snapshotTime').textContent = (personalKey?'富果 · ':'') + time + '（台北時間）';
+    $('snapshotTime').textContent = (personalKey && !index?'富果 · ':'') + time + '（台北時間）';
   };
   const status = (message,invalid) => {
     if (invalid) {
@@ -107,7 +109,7 @@ function updateSnapshot() {
     }
     $('snapshotTime').textContent = message;
   };
-  if (personalKey) stopSnapshot = watchFugleQuote(selected.code,personalKey,show,status);
+  if (personalKey && !index) stopSnapshot = watchFugleQuote(selected.code,personalKey,show,status);
   else if (['localhost','127.0.0.1'].includes(location.hostname)) {
     $('snapshotTime').textContent = '等待報價來源';
     stopSnapshot = watchLocalTwseSnapshot(selected.code,show,status);
@@ -272,7 +274,7 @@ function renderSymbols() {
   const query = $('search').value.trim().toLowerCase();
   const matches = instruments.filter(symbol => {
     const inGroup = group === '全部' || symbol.market === group || (group === '自選' && favorites.has(symbol.code));
-    return inGroup && (symbol.code + ' ' + symbol.name).toLowerCase().includes(query);
+    return inGroup && (symbol.code + ' ' + symbol.name + (symbol.code === 'TAIEX' ? ' 台灣加權指數 發行量加權股價指數 ^TWII' : '')).replaceAll('臺','台').toLowerCase().includes(query.replaceAll('臺','台'));
   });
   $('symbols').replaceChildren();
   if (!matches.length) {
