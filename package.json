@@ -1,5 +1,8 @@
 {
   "dependencies": {
     "klinecharts": "9.8.12"
+  },
+  "scripts": {
+    "start": "node server.mjs"
   }
 }

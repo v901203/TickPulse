@@ -187,3 +187,69 @@ function watchTwse(code, period, onCandles, onQuote, onStatus) {
   load();
   return () => controller.abort();
 }
+
+async function loadTwseCatalog() {
+  const url = 'https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=ALLBUT0999&response=json';
+  const response = await fetch(url,{signal:AbortSignal.timeout(8000)});
+  if (!response.ok) throw new Error('TWSE HTTP ' + response.status);
+  const payload = await response.json();
+  const date = String(payload.date || '').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1/$2/$3');
+  const table = payload.tables?.find(table => table.fields?.includes('證券代號') && table.fields.includes('收盤價'));
+  if (!table?.data?.length) throw new Error('Missing TWSE market table');
+  const column = name => table.fields.indexOf(name);
+  const codeIndex = column('證券代號');
+  const nameIndex = column('證券名稱');
+  const closeIndex = column('收盤價');
+  return table.data.flatMap(row => {
+    const code = row[codeIndex];
+    const name = row[nameIndex];
+    if (typeof code !== 'string' || !/^\d{4,6}[A-Z]?$/.test(code) || typeof name !== 'string') return [];
+    const close = Number(String(row[closeIndex] ?? '').replaceAll(',',''));
+    return [{code,name,market:'台股',currency:'TWD',close:close>0?close:null,date}];
+  });
+}
+
+function watchLocalTwseSnapshot(code,onSnapshot,onStatus) {
+  const controller = new AbortController();
+  let timer;
+  let lastTimestamp = 0;
+  let running = false;
+  let supported = true;
+  async function poll() {
+    if (controller.signal.aborted || document.hidden || running || !supported) return;
+    running = true;
+    try {
+      const response = await fetch('./api/twse-snapshot?code='+encodeURIComponent(code),{
+        cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8500)])
+      });
+      if (response.status === 404 && !response.headers.get('content-type')?.includes('application/json')) {
+        supported = false;
+        onStatus('請用本機行情服務，或開啟證交所即時頁');
+        return;
+      }
+      if (!response.ok) throw new Error('Snapshot unavailable');
+      const {quote} = await response.json();
+      if (controller.signal.aborted || !quote?.timestamp || quote.timestamp < lastTimestamp) return;
+      lastTimestamp = quote.timestamp;
+      const time = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium',hour12:false}).format(quote.timestamp);
+      const fresh = Math.abs(Date.now()-quote.timestamp)<30000;
+      onSnapshot(quote,time,fresh);
+    } catch {
+      if (!controller.signal.aborted) onStatus(lastTimestamp?'更新中斷，保留上一筆':'暫時無法取得成交快照');
+    } finally {
+      running = false;
+      if (!controller.signal.aborted && supported && !document.hidden) timer=setTimeout(poll,10000);
+    }
+  }
+  function visibility() {
+    clearTimeout(timer);
+    if (!document.hidden) poll();
+  }
+  document.addEventListener('visibilitychange',visibility);
+  poll();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange',visibility);
+  };
+}

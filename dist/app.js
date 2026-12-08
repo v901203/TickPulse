@@ -27,6 +27,8 @@ let restoringDrawings = false;
 let average = true;
 let subpane;
 let stopLive;
+let stopSnapshot;
+let resultLimit = 50;
 let overlayIndicator;
 const drawingSteps = {segment:2,horizontalStraightLine:1,rayLine:2,priceLine:1,fibonacciLine:2,parallelStraightLine:3,straightLine:2,horizontalRayLine:2,verticalStraightLine:1,priceChannelLine:3,priceRectangle:2,priceMeasure:2};
 let candleHovered = false;
@@ -73,6 +75,8 @@ function showCandle(row) {
 }
 function showSymbol() {
   stopLive?.();
+  stopSnapshot?.();
+  stopSnapshot = undefined;
   reloadDrawings();
   stopLive = undefined;
   candleHovered = false;
@@ -92,6 +96,20 @@ function showSymbol() {
   $('export').disabled = true;
   $('price').textContent = '—';
   $('change').textContent = '';
+  $('snapshot').hidden = live;
+  if (!live) {
+    $('twseLink').href = 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
+    $('snapshotPrice').textContent = '盤中成交快照';
+    $('snapshotTime').textContent = '等待報價來源';
+    if (['localhost','127.0.0.1'].includes(location.hostname)) {
+      stopSnapshot = watchLocalTwseSnapshot(selected.code,(snapshot,time,fresh) => {
+        $('snapshotPrice').textContent = snapshot.trade === null ? '本次快照未揭示成交價' : (fresh?'最新成交 ':'最後成交快照 ') + format(snapshot.trade);
+        $('snapshotTime').textContent = time + '（台北時間）';
+      },status => { $('snapshotTime').textContent = status; });
+    } else {
+      $('snapshotTime').textContent = '在證交所頁查看即時報價';
+    }
+  }
   const subscribe = live ? watchKraken : watchTwse;
   stopLive = subscribe(selected.code,period,rows => {
       const previous = data;
@@ -145,7 +163,7 @@ function renderSymbols() {
     empty.textContent = '找不到符合的商品';
     $('symbols').append(empty);
   }
-  for (const symbol of matches) {
+  for (const symbol of matches.slice(0,resultLimit)) {
     const row = document.createElement('div');
     row.className = 'symbol' + (selected === symbol ? ' selected' : '');
     const star = document.createElement('button');
@@ -162,15 +180,34 @@ function renderSymbols() {
     const pick = document.createElement('button');
     pick.className = 'pick';
     pick.setAttribute('aria-current',String(selected === symbol));
-    pick.innerHTML = '<span><b>'+symbol.code+'</b><small>'+symbol.name+'</small></span><span class="numeric">'+(isLive(symbol) ? 'Kraken<small>即時</small>' : '證交所<small>盤後</small>')+'</span>';
+    const identity = document.createElement('span');
+    const code = document.createElement('b');
+    const name = document.createElement('small');
+    code.textContent = symbol.code;
+    name.textContent = symbol.name;
+    identity.append(code,name);
+    const numeric = document.createElement('span');
+    numeric.className = 'numeric';
+    numeric.textContent = isLive(symbol) ? 'Kraken' : symbol.close ? format(symbol.close) : '證交所';
+    const status = document.createElement('small');
+    status.textContent = isLive(symbol) ? '即時' : symbol.date ? symbol.date + ' 盤後' : '盤後';
+    numeric.append(status);
+    pick.append(identity,numeric);
     pick.addEventListener('click',() => pickSymbol(symbol));
     row.append(star,pick);
     $('symbols').append(row);
+  }
+  if (matches.length > resultLimit) {
+    const more = document.createElement('button');
+    more.textContent = '顯示更多（' + resultLimit + ' / ' + matches.length + '）';
+    more.addEventListener('click',() => { resultLimit += 50; renderSymbols(); });
+    $('symbols').append(more);
   }
 }
 function renderGroups() {
   listButtons($('markets'),groups,group,value => {
     group = value;
+    resultLimit = 50;
     renderGroups();
     renderSymbols();
   });
@@ -236,7 +273,7 @@ $('overlayIndicator').addEventListener('change',() => {
   overlayIndicator = $('overlayIndicator').value;
   if (overlayIndicator) chart.createIndicator(overlayIndicator,true,{id:'candle_pane'});
 });
-$('search').addEventListener('input',renderSymbols);
+$('search').addEventListener('input',() => { resultLimit = 50; renderSymbols(); });
 $('ma').addEventListener('click',() => {
   average = !average;
   if (average) chart.createIndicator('MA',true,{id:'candle_pane'});
@@ -290,3 +327,12 @@ showSymbol();
 renderPeriods();
 renderGroups();
 renderSymbols();
+loadTwseCatalog().then(catalog => {
+  const existing = new Map(instruments.map(symbol => [symbol.code,symbol]));
+  for (const symbol of catalog) {
+    if (existing.has(symbol.code)) Object.assign(existing.get(symbol.code),symbol);
+    else instruments.push(symbol);
+  }
+  $('catalog').textContent = '證交所盤後清單 · ' + catalog.length.toLocaleString() + ' 檔';
+  renderSymbols();
+}).catch(() => { $('catalog').textContent = '證交所盤後清單暫時無法載入'; });
