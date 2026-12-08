@@ -200,12 +200,19 @@ async function loadTwseCatalog() {
   const codeIndex = column('證券代號');
   const nameIndex = column('證券名稱');
   const closeIndex = column('收盤價');
+  const signIndex = column('漲跌(+/-)');
+  const changeIndex = column('漲跌價差');
   return table.data.flatMap(row => {
     const code = row[codeIndex];
     const name = row[nameIndex];
     if (typeof code !== 'string' || !/^\d{4,6}[A-Z]?$/.test(code) || typeof name !== 'string') return [];
     const close = Number(String(row[closeIndex] ?? '').replaceAll(',',''));
-    return [{code,name,market:'台股',currency:'TWD',close:close>0?close:null,date}];
+    const sign = String(row[signIndex] ?? '').replace(/<[^>]*>/g,'').trim();
+    const changeText = String(row[changeIndex] ?? '').replaceAll(',','').trim();
+    const amount = /^\d+(\.\d+)?$/.test(changeText) ? Number(changeText) : null;
+    const delta = amount === 0 ? 0 : amount !== null && ['+','-'].includes(sign) ? amount * (sign === '-' ? -1 : 1) : null;
+    const previous = delta === null ? 0 : close - delta;
+    return [{code,name,market:'台股',currency:'TWD',close:close>0?close:null,date,delta,percent:close>0 && previous>0 ? delta / previous * 100 : null}];
   });
 }
 

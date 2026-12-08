@@ -43,7 +43,7 @@ function twoPointOverlay(name, figures) {
 twoPointOverlay('priceRectangle',({coordinates:[first,second]}) => ({
   type:'rect',
   attrs:{x:Math.min(first.x,second.x),y:Math.min(first.y,second.y),width:Math.abs(first.x-second.x),height:Math.abs(first.y-second.y)},
-  styles:{style:'stroke_fill',color:'#638fff29',borderColor:'#87aaff',borderSize:1}
+  styles:{style:'stroke_fill',color:'#4eb1a329',borderColor:'#138778',borderSize:1}
 }));
 twoPointOverlay('priceMeasure',({coordinates:[first,second],overlay}) => {
   const [start,end] = overlay.points;
@@ -55,14 +55,14 @@ twoPointOverlay('priceMeasure',({coordinates:[first,second],overlay}) => {
     {type:'text',attrs:{x:second.x,y:second.y - 14,text:signed(difference) + percent,align:'center'}}
   ];
 });
-const rise = '#ff758e';
-const fall = '#37cda2';
+const rise = '#d64268';
+const fall = '#148b7b';
 const chart = klinecharts.init('chart', {timezone:'Asia/Taipei',layout:[{type:'candle',options:{axisOptions:{scrollZoomEnabled:true}}}],styles:{
-  grid:{horizontal:{color:'#26344a'},vertical:{color:'#26344a'}},
+  grid:{horizontal:{color:'#e4ebed'},vertical:{color:'#e4ebed'}},
   candle:{bar:{upColor:rise,downColor:fall,upBorderColor:rise,downBorderColor:fall,upWickColor:rise,downWickColor:fall},tooltip:{showRule:'none'}},
   indicator:{bars:[{upColor:rise,downColor:fall,noChangeColor:'#8090aa'}]},
-  xAxis:{axisLine:{color:'#26344a'},tickText:{color:'#a4b2c8'}},
-  yAxis:{axisLine:{color:'#26344a'},tickText:{color:'#a4b2c8'}}
+  xAxis:{axisLine:{color:'#e4ebed'},tickText:{color:'#53686e'}},
+  yAxis:{axisLine:{color:'#e4ebed'},tickText:{color:'#53686e'}}
 }});
 new ResizeObserver(() => chart.resize()).observe($('chart'));
 function showCandle(row) {
@@ -185,6 +185,7 @@ function renderSymbols() {
     const name = document.createElement('small');
     code.textContent = symbol.code;
     name.textContent = symbol.name;
+    identity.className = 'identity';
     identity.append(code,name);
     const numeric = document.createElement('span');
     numeric.className = 'numeric';
@@ -192,7 +193,13 @@ function renderSymbols() {
     const status = document.createElement('small');
     status.textContent = isLive(symbol) ? '即時' : symbol.date ? symbol.date + ' 盤後' : '盤後';
     numeric.append(status);
-    pick.append(identity,numeric);
+    const movement = (value,suffix='') => {
+      const cell = document.createElement('span');
+      cell.className = 'movement' + (Number.isFinite(value) && value !== 0 ? ' ' + tone(value) : '');
+      cell.textContent = Number.isFinite(value) ? (value === 0 ? format(value) : signed(value)) + suffix : '—';
+      return cell;
+    };
+    pick.append(identity,numeric,movement(symbol.delta),movement(symbol.percent,'%'));
     pick.addEventListener('click',() => pickSymbol(symbol));
     row.append(star,pick);
     $('symbols').append(row);
@@ -235,6 +242,7 @@ function drawingConfig(name, id) {
       save(event);
       drawing = null;
       $('draw').value = '';
+      updateDrawingRail();
       $('chartHint').textContent = '畫線已儲存';
       return false;
     },
@@ -257,6 +265,9 @@ function reloadDrawings() {
   }
   restoringDrawings = false;
 }
+function updateDrawingRail() {
+  for (const button of $('drawingRail').children) button.setAttribute('aria-pressed',String(button.dataset.tool === $('draw').value));
+}
 function clearDrawings() {
   chart.removeOverlay();
   if (!restoringDrawings) {
@@ -265,6 +276,7 @@ function clearDrawings() {
   }
   drawing = null;
   $('draw').value = '';
+  updateDrawingRail();
   $('chartHint').textContent = chartHint;
 }
 $('indicator').addEventListener('change',updateIndicator);
@@ -293,11 +305,39 @@ $('draw').addEventListener('change',() => {
   if (drawing) chart.removeOverlay({id:drawing});
   drawing = null;
   const value = $('draw').value;
+  updateDrawingRail();
   if (value === 'clear') { clearDrawings(); return; }
   if (!value) { $('chartHint').textContent = chartHint; return; }
   $('chartHint').textContent = '在主圖選擇 ' + drawingSteps[value] + ' 個點';
   const id = crypto.randomUUID();
   drawing = chart.createOverlay(drawingConfig(value,id),'candle_pane');
+});
+const shortcuts = {'':'⌖',segment:'╱',horizontalStraightLine:'━',verticalStraightLine:'┃',rayLine:'↗',fibonacciLine:'≋',priceChannelLine:'⫽',priceRectangle:'▱',priceMeasure:'↔',clear:'×'};
+for (const [tool,glyph] of Object.entries(shortcuts)) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.tool = tool;
+  button.textContent = glyph;
+  const label = tool ? [...$('draw').options].find(option => option.value === tool).textContent : '游標';
+  button.title = label;
+  button.setAttribute('aria-label',label);
+  button.addEventListener('click',() => {
+    $('draw').value = tool;
+    $('draw').dispatchEvent(new Event('change'));
+  });
+  $('drawingRail').append(button);
+}
+updateDrawingRail();
+const fullscreen = $('fullscreen');
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.addEventListener('click',async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.querySelector('.terminal').requestFullscreen();
+  } catch { $('chartHint').textContent = '此瀏覽器無法開啟全螢幕'; }
+});
+document.addEventListener('fullscreenchange',() => {
+  fullscreen.textContent = document.fullscreenElement ? '離開全螢幕' : '全螢幕';
 });
 $('export').addEventListener('click',() => {
   const rows = data.map(row => [new Date(row.timestamp).toISOString(),...['open','high','low','close'].map(key => row[key].toFixed(2)),row.volume].join(','));
