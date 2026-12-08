@@ -36,7 +36,7 @@ button[hidden]{display:none}
 .ohlc{display:flex;gap:3px 11px;flex-wrap:wrap;padding:0 11px 6px;color:var(--muted);font-size:13px}
 .ohlc b{color:var(--text);font-weight:600}
 .snapshot{justify-content:space-between;flex-wrap:wrap;margin:0 10px 6px;padding:5px 7px;border:1px solid var(--line);border-radius:5px;background:#f7faf9;font-size:13px}
-.snapshot[hidden]{display:none}
+.snapshot[hidden]{display:none}.snapshot>div{flex:1 1 170px}dialog{width:min(430px,calc(100% - 24px));border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);padding:18px}dialog::backdrop{background:#12323a70}dialog p{margin:8px 0 12px}dialog label,dialog input{display:block;width:100%}dialog input{margin:4px 0 12px;font-size:16px}.dialogActions{display:flex;gap:6px;margin-bottom:8px}
 .snapshot small{margin-left:6px}
 a{color:var(--accent)}
 #chart{height:clamp(450px,calc(100dvh - 228px),1000px);touch-action:none}

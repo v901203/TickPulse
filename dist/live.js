@@ -260,3 +260,63 @@ function watchLocalTwseSnapshot(code,onSnapshot,onStatus) {
     document.removeEventListener('visibilitychange',visibility);
   };
 }
+
+function watchFugleQuote(code,key,onSnapshot,onStatus) {
+  const controller = new AbortController();
+  const formatTime = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium',hour12:false});
+  let timer;
+  let running = false;
+  let stopped = false;
+  let shown = false;
+  async function poll() {
+    if (running || stopped || controller.signal.aborted || document.hidden) return;
+    running = true;
+    let delay = 10000;
+    try {
+      const url = 'https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/'+encodeURIComponent(code);
+      const response = await fetch(url,{
+        headers:{'X-API-KEY':key},cache:'no-store',redirect:'error',
+        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 401 || response.status === 403) {
+        stopped = true;
+        onStatus('金鑰無效或沒有此行情權限',true);
+        return;
+      }
+      if (response.status === 429) {
+        delay = 60000;
+        onStatus('已達查詢上限，約一分鐘後重試');
+        return;
+      }
+      if (!response.ok) throw new Error('Quote unavailable');
+      const quote = await response.json();
+      if (controller.signal.aborted) return;
+      const trade = quote.lastTrade?.price ?? quote.closePrice;
+      const timestamp = (quote.lastTrade?.time ?? quote.closeTime) / 1000;
+      if (quote.symbol !== code || !Number.isFinite(trade) || trade <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) {
+        onStatus('富果目前沒有這檔商品的成交資料');
+        return;
+      }
+      const fresh = !quote.isClose && Math.abs(Date.now()-timestamp) < 30000;
+      onSnapshot({trade,timestamp},formatTime.format(timestamp),fresh);
+      shown = true;
+    } catch {
+      if (!controller.signal.aborted) onStatus(shown ? '富果更新中斷，保留上一筆成交' : '暫時無法連線到富果');
+    } finally {
+      running = false;
+      if (!stopped && !controller.signal.aborted && !document.hidden) timer = setTimeout(poll,delay);
+    }
+  }
+  function visibility() {
+    clearTimeout(timer);
+    if (!document.hidden) poll();
+  }
+  document.addEventListener('visibilitychange',visibility);
+  poll();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange',visibility);
+  };
+}

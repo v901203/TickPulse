@@ -28,6 +28,7 @@ let average = true;
 let subpane;
 let stopLive;
 let stopSnapshot;
+let personalKey = '';
 let resultLimit = 50;
 let overlayIndicator;
 const drawingSteps = {segment:2,horizontalStraightLine:1,rayLine:2,priceLine:1,fibonacciLine:2,parallelStraightLine:3,straightLine:2,horizontalRayLine:2,verticalStraightLine:1,priceChannelLine:3,priceRectangle:2,priceMeasure:2};
@@ -73,10 +74,69 @@ function showCandle(row) {
   const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],['量',row.volume.toLocaleString('en-US',{maximumFractionDigits:4})]];
   $('ohlc').innerHTML = '<span>' + time + '</span>' + values.map(([label,value]) => '<span>'+label+' <b>'+value+'</b></span>').join('');
 }
-function showSymbol() {
-  stopLive?.();
+function updateSnapshot() {
   stopSnapshot?.();
   stopSnapshot = undefined;
+  const live = isLive(selected);
+  $('snapshot').hidden = live;
+  $('personalQuote').textContent = personalKey ? '中斷富果' : '個人即時報價';
+  if (live) return;
+  $('twseLink').href = 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
+  $('snapshotPrice').textContent = personalKey ? '富果 · 連線中' : '盤中成交快照';
+  $('snapshotTime').textContent = personalKey ? '等待報價' : '在證交所頁查看即時報價';
+  const show = (snapshot,time,fresh) => {
+    $('snapshotPrice').textContent = snapshot.trade === null ? '本次快照未揭示成交價' : (fresh?'最新成交 ':'最後成交 ') + format(snapshot.trade);
+    $('snapshotTime').textContent = (personalKey?'富果 · ':'') + time + '（台北時間）';
+  };
+  const status = (message,invalid) => {
+    if (invalid) {
+      personalKey = '';
+      $('personalQuote').textContent = '個人即時報價';
+    }
+    $('snapshotTime').textContent = message;
+  };
+  if (personalKey) stopSnapshot = watchFugleQuote(selected.code,personalKey,show,status);
+  else if (['localhost','127.0.0.1'].includes(location.hostname)) {
+    $('snapshotTime').textContent = '等待報價來源';
+    stopSnapshot = watchLocalTwseSnapshot(selected.code,show,status);
+  }
+}
+const quoteDialog = $('quoteDialog');
+const keyField = $('fugleKey');
+$('personalQuote').addEventListener('click',() => {
+  if (personalKey) {
+    personalKey = '';
+    updateSnapshot();
+    return;
+  }
+  quoteDialog.showModal();
+  keyField.focus();
+});
+function connectPersonalQuote() {
+  const key = keyField.value.trim();
+  keyField.setCustomValidity(key ? '' : '請輸入富果 API 金鑰');
+  if (!keyField.reportValidity()) return;
+  personalKey = key;
+  keyField.value = '';
+  quoteDialog.close();
+  updateSnapshot();
+}
+$('connectQuote').addEventListener('click',connectPersonalQuote);
+$('closeQuote').addEventListener('click',() => quoteDialog.close());
+quoteDialog.addEventListener('close',() => { keyField.value = ''; keyField.setCustomValidity(''); });
+keyField.addEventListener('input',() => keyField.setCustomValidity(''));
+keyField.addEventListener('keydown',event => {
+  if (event.key === 'Enter') { event.preventDefault(); connectPersonalQuote(); }
+});
+window.addEventListener('pagehide',() => {
+  if (personalKey) {
+    personalKey = '';
+    stopSnapshot?.();
+  }
+});
+window.addEventListener('pageshow',event => { if (event.persisted) updateSnapshot(); });
+function showSymbol() {
+  stopLive?.();
   reloadDrawings();
   stopLive = undefined;
   candleHovered = false;
@@ -96,20 +156,7 @@ function showSymbol() {
   $('export').disabled = true;
   $('price').textContent = '—';
   $('change').textContent = '';
-  $('snapshot').hidden = live;
-  if (!live) {
-    $('twseLink').href = 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
-    $('snapshotPrice').textContent = '盤中成交快照';
-    $('snapshotTime').textContent = '等待報價來源';
-    if (['localhost','127.0.0.1'].includes(location.hostname)) {
-      stopSnapshot = watchLocalTwseSnapshot(selected.code,(snapshot,time,fresh) => {
-        $('snapshotPrice').textContent = snapshot.trade === null ? '本次快照未揭示成交價' : (fresh?'最新成交 ':'最後成交快照 ') + format(snapshot.trade);
-        $('snapshotTime').textContent = time + '（台北時間）';
-      },status => { $('snapshotTime').textContent = status; });
-    } else {
-      $('snapshotTime').textContent = '在證交所頁查看即時報價';
-    }
-  }
+  updateSnapshot();
   const subscribe = live ? watchKraken : watchTwse;
   stopLive = subscribe(selected.code,period,rows => {
       const previous = data;
