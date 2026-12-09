@@ -1,5 +1,5 @@
-const cacheName = 'market-pulse-v12';
-const assets = ['./index.html','./style.css?v=12','./klinecharts.min.js','./live.js?v=12','./app.js?v=12','./manifest.webmanifest?v=12','./icon-192.png','./icon-512.png'];
+const cacheName = 'market-pulse-v13';
+const assets = ['./index.html','./rotation.html','./rotation.js?v=13','./style.css?v=13','./klinecharts.min.js','./live.js?v=13','./app.js?v=13','./manifest.webmanifest?v=13','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
   await cache.addAll(assets.map(asset => new Request(asset,{cache:'reload'})));
@@ -14,7 +14,7 @@ self.addEventListener('fetch',event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => (await caches.open(cacheName)).match('./index.html')));
+    event.respondWith(fetch(request).catch(async () => (await caches.open(cacheName)).match(new URL(request.url).pathname.endsWith('/rotation.html') ? './rotation.html' : './index.html')));
     return;
   }
   if (!assets.some(asset => new URL(asset,self.location.href).href === request.url)) return;
