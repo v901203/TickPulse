@@ -207,7 +207,22 @@ async function loadTwseCatalog() {
   const closeIndex = column('收盤價');
   const signIndex = column('漲跌(+/-)');
   const changeIndex = column('漲跌價差');
-  return table.data.flatMap(row => {
+  const indexTable = payload.tables.find(item => item.fields?.includes('收盤指數'));
+  const indexRow = indexTable?.data?.find(row => row[0] === '發行量加權股價指數');
+  let indexQuote;
+  if (indexRow) {
+    const field = label => String(indexRow[indexTable.fields.indexOf(label)] ?? '').replace(/<[^>]*>/g,'').replaceAll(',','').trim();
+    const sign = field('漲跌(+/-)');
+    const close = Number(field('收盤指數'));
+    const signedField = label => {
+      const raw = field(label);
+      if (!raw || !Number.isFinite(Number(raw))) return null;
+      if (Number(raw) === 0) return 0;
+      return ['+','-'].includes(sign) ? Math.abs(Number(raw)) * (sign === '-' ? -1 : 1) : null;
+    };
+    if (Number.isFinite(close) && close > 0) indexQuote = {code:'TAIEX',close,date,delta:signedField('漲跌點數'),percent:signedField('漲跌百分比(%)')};
+  }
+  const catalog = table.data.flatMap(row => {
     const code = row[codeIndex];
     const name = row[nameIndex];
     if (typeof code !== 'string' || !/^\d{4,6}[A-Z]?$/.test(code) || typeof name !== 'string') return [];
@@ -219,6 +234,7 @@ async function loadTwseCatalog() {
     const previous = delta === null ? 0 : close - delta;
     return [{code,name,market:'台股',currency:'TWD',close:close>0?close:null,date,delta,percent:close>0 && previous>0 ? delta / previous * 100 : null}];
   });
+  return {catalog,indexQuote};
 }
 
 function watchLocalTwseSnapshot(code,onSnapshot,onStatus) {

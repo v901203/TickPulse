@@ -167,7 +167,7 @@ function configureUsPreview(us) {
   const ticker = exchange + ':' + selected.code;
   $('usExternal').href = 'https://www.tradingview.com/symbols/' + exchange + '-' + selected.code + '/';
   $('usSource').textContent = showPreview ? 'TradingView 美股圖表' : 'Twelve Data 原生圖表';
-  $('usNote').textContent = showPreview ? '免金鑰 · 報價時效依交易所' : '支援盤勢 Pulse 自訂指標、畫線與 CSV';
+  $('usNote').textContent = showPreview ? '免金鑰 · 報價時效依交易所' : '支援TickPulse 自訂指標、畫線與 CSV';
   if (!showPreview) {
     host.replaceChildren();
     return false;
@@ -269,6 +269,38 @@ function paintListQuote(cells,quote) {
     cell.textContent = Number.isFinite(value) ? signed(value)+suffix : '—';
   }
 }
+const usQuoteCache = new Map();
+const pendingUsQuotes = new Set();
+async function refreshUsQuote(symbol) {
+  const code = symbol.code;
+  if (document.hidden || pendingUsQuotes.has(code) || Date.now() < (usQuoteCache.get(code) || 0)) return;
+  pendingUsQuotes.add(code);
+  try {
+    const exchange = nyseArcaEtfs.has(code) ? 'AMEX' : 'NASDAQ';
+    const params = new URLSearchParams({symbol:exchange+':'+code,fields:'close,change,change_abs,update_mode,time,currency'});
+    const response = await fetch('https://scanner.tradingview.com/symbol?'+params,{signal:AbortSignal.timeout(8000)});
+    if (!response.ok) throw new Error('Quote unavailable');
+    const quote = await response.json();
+    if (quote.currency !== 'USD' || ![quote.close,quote.change_abs,quote.change].every(Number.isFinite)) throw new Error('Incomplete quote');
+    const delay = /^delayed_streaming_(\d+)$/.exec(quote.update_mode || '');
+    const caption = delay ? '延遲 '+ Math.ceil(Number(delay[1])/60)+' 分鐘' : '美股行情';
+    const date = Number.isFinite(quote.time) ? new Date(quote.time*1000).toLocaleDateString('zh-TW',{timeZone:'America/New_York',month:'numeric',day:'numeric'})+' · ' : '';
+    updateListQuote(code,quote.close,quote.change_abs,quote.change,date+caption);
+    usQuoteCache.set(code,Date.now()+60000);
+  } catch {
+    const cells = quoteRows.get(code);
+    if (cells) cells.status.textContent = lastQuotes.has(code) ? '更新中斷' : '報價暫未取得';
+    usQuoteCache.set(code,Date.now()+15000);
+  } finally {
+    pendingUsQuotes.delete(code);
+  }
+}
+function refreshVisibleUsQuotes() {
+  for (const symbol of instruments) if (isUs(symbol) && quoteRows.has(symbol.code)) refreshUsQuote(symbol);
+}
+document.addEventListener('visibilitychange',refreshVisibleUsQuotes);
+setInterval(refreshVisibleUsQuotes,60000);
+
 function renderSymbols() {
   quoteRows.clear();
   const query = $('search').value.trim().toLowerCase();
@@ -309,9 +341,9 @@ function renderSymbols() {
     identity.append(code,name);
     const numeric = document.createElement('span');
     numeric.className = 'numeric';
-    numeric.textContent = isLive(symbol) ? 'Kraken' : isUs(symbol) ? 'Twelve Data' : symbol.close ? format(symbol.close) : '證交所';
+    numeric.textContent = isLive(symbol) ? 'Kraken' : isUs(symbol) ? '—' : symbol.close ? format(symbol.close) : '證交所';
     const status = document.createElement('small');
-    status.textContent = isLive(symbol) ? '即時' : isUs(symbol) ? '歷史 K 線' : symbol.date ? symbol.date + ' 盤後' : '盤後';
+    status.textContent = isLive(symbol) ? '即時' : isUs(symbol) ? '讀取報價' : symbol.date ? symbol.date + ' 盤後' : '盤後';
     numeric.append(status);
     const movement = (value,suffix='') => {
       const cell = document.createElement('span');
@@ -325,6 +357,7 @@ function renderSymbols() {
     pick.append(identity,numeric,cells.delta,cells.percent);
     pick.addEventListener('click',() => pickSymbol(symbol));
     row.append(star,pick);
+    if (isUs(symbol)) refreshUsQuote(symbol);
     $('symbols').append(row);
   }
   if (matches.length > resultLimit) {
@@ -636,7 +669,8 @@ showSymbol();
 renderPeriods();
 renderGroups();
 renderSymbols();
-loadTwseCatalog().then(catalog => {
+loadTwseCatalog().then(({catalog,indexQuote}) => {
+  if (indexQuote) Object.assign(instruments.find(item=>item.code==='TAIEX'),indexQuote);
   const existing = new Map(instruments.map(symbol => [symbol.code,symbol]));
   for (const symbol of catalog) {
     if (existing.has(symbol.code)) Object.assign(existing.get(symbol.code),symbol);

@@ -1,4 +1,4 @@
-# 盤勢 Pulse
+# TickPulse
 
 使用 KLineChart 9.8.12 的看盤網站與 PWA。Kraken 提供 BTC/USD、ETH/USD、SOL/USD 的真實歷史 K 線、成交價與串流 K 棒。臺灣證券交易所提供上市商品清單、盤後收盤價、日線，應用程式彙整週線與月線。
 
