@@ -4,27 +4,6 @@ const money = n => (n/1e8).toLocaleString('zh-TW',{maximumFractionDigits:2});
 const pct = n => n.toFixed(2)+'%';
 const change = n => (n>0?'+':'')+n.toFixed(2)+' 個百分點';
 const dayLabel = day => day.slice(0,4)+'/'+day.slice(4,6)+'/'+day.slice(6);
-async function readDay(day) {
-  const query = new URLSearchParams({response:'json'});
-  if (day) query.set('date',day);
-  const response = await fetch('https://www.twse.com.tw/rwd/zh/afterTrading/BFIAMU?'+query,{signal:AbortSignal.timeout(10000)});
-  if (!response.ok) throw new Error('證交所連線失敗');
-  const payload = await response.json();
-  if (!Array.isArray(payload.data) || !payload.data.length) return null;
-  const nameIndex = payload.fields.indexOf('分類指數名稱');
-  const valueIndex = payload.fields.indexOf('成交金額');
-  const amounts = new Map();
-  for (const row of payload.data) {
-    const name = row[nameIndex]?.trim();
-    if (!name?.endsWith('類指數') || ['電子類指數','化學生技醫療類指數'].includes(name)) continue;
-    const raw = String(row[valueIndex]).replaceAll(',','');
-    if (!/^\d+$/.test(raw)) throw new Error('產業成交金額不完整');
-    amounts.set(name.replace(/類指數$/,''),Number(raw));
-  }
-  const total = [...amounts.values()].reduce((sum,n) => sum+n,0);
-  if (!total || !/^\d{8}$/.test(payload.date)) throw new Error('產業資料格式異常');
-  return {date:payload.date,total,amounts};
-}
 let frames=[];
 let position=0;
 let selected='';
@@ -104,21 +83,15 @@ async function refresh() {
   stop();
   byId('reload').disabled=true;
   try {
-    const latest=await readDay();
-    if(!latest) throw new Error('尚無盤後資料');
-    const reports=[latest];
-    const cursor=new Date(dayLabel(latest.date).replaceAll('/','-')+'T12:00:00Z');
-    for(let batch=0;reports.length<22 && batch<16;batch++) {
-      const dates=[];
-      while(dates.length<Math.min(3,22-reports.length)) {
-        cursor.setUTCDate(cursor.getUTCDate()-1);
-        if(![0,6].includes(cursor.getUTCDay())) dates.push(cursor.toISOString().slice(0,10).replaceAll('-',''));
-      }
-      const days=await Promise.all(dates.map(readDay));
-      days.forEach((report,i)=>{if(report?.date===dates[i]) reports.push(report);});
-    }
-    if(reports.length<3) throw new Error('比較日期不足');
-    const nextFrames=makeFrames(reports.reverse());
+    const response = await fetch('./data/sector_data.json', {cache:'no-cache'});
+    if (!response.ok) throw new Error('無法讀取盤後資料檔');
+    const history = await response.json();
+    const reports = history.map(({date, amounts}) => ({
+      date, amounts: new Map(Object.entries(amounts)),
+      total: Object.values(amounts).reduce((sum, value) => sum + value, 0)
+    }));
+    if (reports.length < 3) throw new Error('比較日期不足');
+    const nextFrames = makeFrames(reports);
     if(nextFrames.some(frame=>!frame.items.length)) throw new Error('缺少可比較產業');
     frames=nextFrames;
     const all=frames.flatMap(frame=>frame.items);
