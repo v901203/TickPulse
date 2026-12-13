@@ -12,6 +12,16 @@ let bounds;
 const plot=byId('bubbles');
 const buttons=new Map();
 const scale=value=>Math.asinh(value/0.15);
+const coordinates=item=>[50+40*scale(item.delta)/bounds.x,50-36*scale(item.accel)/bounds.y];
+function track(name) {
+  const path=[];
+  for (const frame of frames.slice(Math.max(0,position-4),position+1)) {
+    const item=frame.items.find(item=>item.name===name);
+    if (item) path.push(coordinates(item).join(','));
+    else path.length=0;
+  }
+  byId('track').setAttribute('points',path.join(' '));
+}
 function stop() {
   clearInterval(timer);
   timer=undefined;
@@ -36,6 +46,7 @@ function select(name) {
   const item=frames[position].items.find(item=>item.name===name);
   if(!item) return;
   selected=name;
+  track(name);
   byId('sectorName').textContent=name;
   const details=byId('details');
   details.replaceChildren();
@@ -53,20 +64,23 @@ function draw() {
   byId('prev').disabled=position===0;
   byId('next').disabled=position===frames.length-1;
   byId('sectorRows').replaceChildren();
-  for(const button of buttons.values()) button.hidden=true;
+  const visible=new Set(frame.items.map(item=>item.name));
+  for(const [name,button] of buttons) button.hidden=!visible.has(name);
   for(const item of frame.items) {
     let button=buttons.get(item.name);
     if(!button) {
       button=document.createElement('button');
       button.className='orbit';
+      button.dataset.name=item.name;
       button.onclick=()=>select(item.name);
       buttons.set(item.name,button);plot.append(button);
     }
     button.hidden=false;
     const radius=Math.sqrt(item.amount/bounds.amount);
     button.style.width=(radius*16)+'%';
-    button.style.left=(50+40*scale(item.delta)/bounds.x)+'%';
-    button.style.top=(50-36*scale(item.accel)/bounds.y)+'%';
+    const [x,y]=coordinates(item);
+    button.style.left=x+'%';
+    button.style.top=y+'%';
     button.style.zIndex=String(100-Math.round(radius*90));
     button.dataset.phase=item.delta>=0?(item.accel>=0?'advance':'ease'):(item.accel>=0?'recover':'retreat');
     button.textContent=radius>.3 ? item.name : '';
@@ -105,7 +119,13 @@ async function refresh() {
 }
 byId('play').onclick=()=>{
   if(timer){stop();return;}
-  if(position===frames.length-1)position=0;
+  if(position===frames.length-1){
+    plot.classList.add('rewind');
+    position=0;
+    draw();
+    plot.getBoundingClientRect();
+    plot.classList.remove('rewind');
+  }
   draw();byId('play').textContent='暫停';
   timer=setInterval(()=>{position++;draw();if(position===frames.length-1)stop();},1000);
 };
