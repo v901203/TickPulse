@@ -76,3 +76,35 @@ footer{justify-content:space-between;flex-wrap:wrap;padding:8px 3px}
 .orbit[aria-pressed=true]::after{content:attr(data-name);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);white-space:nowrap;color:white;background:#19383d;padding:2px 6px;border-radius:3px;font-size:12px;pointer-events:none}
 .rewind .orbit{transition:none}
 @media(prefers-reduced-motion:reduce){.orbit{transition:none}}
+
+#bubbles.quadrants {
+  aspect-ratio:1.32;
+  background:
+    linear-gradient(to right,transparent calc(72% - .5px),#829095 72%,transparent calc(72% + 1px)),
+    linear-gradient(to bottom,transparent calc(50% - .5px),#829095 50%,transparent calc(50% + 1px)),
+    repeating-linear-gradient(to bottom,transparent 0 calc(21% - 1px),#a7b8c52b 21%) 0 8% / 100% 100%,
+    conic-gradient(at 72% 50%,#e0f1ed 0 25%,#f3ede3 25% 50%,#f4eae6 50% 75%,#eaeef9 75%);
+}
+.quadrants>span{font-size:clamp(13px,1.3vw,19px);font-weight:750}
+.quadrants>span small{display:block;font-size:.7em;font-weight:500}
+.quadrants>span:first-child{color:#504caa}
+.quadrants>span:nth-child(2){color:#08734e;text-align:right}
+.quadrants>span:nth-child(3){color:#a44118}
+.quadrants>span:nth-child(4){color:#9e610c;text-align:right}
+#ticks i{position:absolute;pointer-events:none;font:11px system-ui;color:#57656b}
+.tickX{transform:translate(-50%,3px)}.tickY{transform:translate(2px,-50%)}
+#bubbles .orbit{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  overflow:visible;white-space:nowrap;line-height:1.05;
+  font-size:clamp(9px,1vw,13px);color:#203642;text-shadow:0 0 3px white,0 0 2px white;
+  transition:left .8s linear,top .8s linear,width .8s linear,background-color .3s;
+}
+#bubbles .orbit[hidden]{display:none}
+#bubbles .orbit::after{content:attr(data-value);position:static;transform:none;background:none;color:inherit;padding:0;font-size:.82em}
+#bubbles .orbit[data-phase=advance]{background:#66bd9bb8;border-color:#198b64}
+#bubbles .orbit[data-phase=ease]{background:#e7ab60ba;border-color:#b97826}
+#bubbles .orbit[data-phase=recover]{background:#aba8e9ba;border-color:#7974bf}
+#bubbles .orbit[data-phase=retreat]{background:#e79669b8;border-color:#c47342}
+#bubbles.rewind .orbit{transition:none}
+@media(prefers-reduced-motion:reduce){#bubbles .orbit{transition:none}}
+@media(max-width:700px){#bubbles.quadrants{aspect-ratio:1.05}.quadrants>span small{font-size:9px}}

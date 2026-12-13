@@ -1,4 +1,4 @@
-"""Build the latest 22 TWSE industry turnover reports for the static chart."""
+"""Build the latest 41 TWSE industry turnover reports for the static chart."""
 
 import json
 import re
@@ -55,10 +55,10 @@ def main():
             item = report(day)
             if item:
                 reports.append(item)
-        if len(reports) == 22:
+        if len(reports) == 41:
             break
         cursor -= timedelta(days=1)
-    if len(reports) != 22:
+    if len(reports) != 41:
         raise ValueError("Insufficient history")
     OUTPUT.parent.mkdir(exist_ok=True)
     tmp = OUTPUT.with_suffix(".tmp")

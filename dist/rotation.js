@@ -11,8 +11,26 @@ let timer;
 let bounds;
 const plot=byId('bubbles');
 const buttons=new Map();
-const scale=value=>Math.asinh(value/0.15);
-const coordinates=item=>[50+40*scale(item.delta)/bounds.x,50-36*scale(item.accel)/bounds.y];
+const period = 20;
+const signedPercent = n => (n > 0 ? '+' : '') + n.toFixed(0) + '%';
+const coordinates = item => [
+  item.delta < 0 ? 72 + 64 * item.delta / 100 : 72 + 21 * item.delta / bounds.x,
+  50 - 42 * item.accel / bounds.y
+];
+function axisTicks() {
+  const ticks = byId('ticks');
+  ticks.replaceChildren();
+  function add(label, x, y, axis) {
+    const tick = document.createElement('i');
+    tick.className = axis;
+    tick.textContent = label;
+    tick.style.left = x + '%';
+    tick.style.top = y + '%';
+    ticks.append(tick);
+  }
+  for (const v of [-100,-50,0,bounds.x]) add(signedPercent(v),coordinates({delta:v,accel:0})[0],50,'tickX');
+  for (const v of [-bounds.y,-bounds.y/2,0,bounds.y/2,bounds.y]) add(String(v),0,coordinates({delta:0,accel:v})[1],'tickY');
+}
 function track(name) {
   const path=[];
   for (const frame of frames.slice(Math.max(0,position-4),position+1)) {
@@ -25,19 +43,29 @@ function track(name) {
 function stop() {
   clearInterval(timer);
   timer=undefined;
-  byId('play').textContent='播放';
+  byId('play').textContent=frames.length && position===frames.length-1 ? '重播' : '播放';
 }
 function makeFrames(reports) {
-  return reports.slice(2).map((today,i)=>{
-    const before=reports[i+1],older=reports[i];
+  const heatHistory = reports.map((report, index) => {
+    const heat = new Map();
+    if (index < period) return heat;
+    const previous = reports.slice(index-period,index);
+    for (const [name,amount] of report.amounts) {
+      const values = previous.map(day=>day.amounts.get(name));
+      if (!values.every(Number.isFinite)) continue;
+      const average = values.reduce((sum,n)=>sum+n,0)/period;
+      if (average>0) heat.set(name,{average,delta:100*(amount/average-1)});
+    }
+    return heat;
+  });
+  return reports.slice(period+1).map((today,i)=>{
+    const index = i+period+1;
     const items=[];
-    for(const [name,amount] of today.amounts) {
-      if(!before.amounts.has(name)||!older.amounts.has(name)) continue;
-      const share=100*amount/today.total;
-      const prior=100*before.amounts.get(name)/before.total;
-      const delta=share-prior;
-      const accel=delta-(prior-100*older.amounts.get(name)/older.total);
-      items.push({name,amount,share,prior,delta,accel});
+    for (const [name,{average,delta}] of heatHistory[index]) {
+      const prior = heatHistory[index-1].get(name);
+      if (!prior) continue;
+      const amount=today.amounts.get(name);
+      items.push({name,amount,average,share:100*amount/today.total,delta,accel:delta-prior.delta});
     }
     return {date:today.date,items:items.sort((a,b)=>b.amount-a.amount)};
   });
@@ -50,7 +78,7 @@ function select(name) {
   byId('sectorName').textContent=name;
   const details=byId('details');
   details.replaceChildren();
-  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['前日占比',pct(item.prior)],['占比變化',change(item.delta)],['變化加速度',change(item.accel)]]) {
+  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['前 20 日均額',money(item.average)+' 億元'],['相對均額',signedPercent(item.delta)],['熱度日變化',change(item.accel)]]) {
     const dt=document.createElement('dt'),dd=document.createElement('dd');
     dt.textContent=k;dd.textContent=v;details.append(dt,dd);
   }
@@ -77,19 +105,20 @@ function draw() {
     }
     button.hidden=false;
     const radius=Math.sqrt(item.amount/bounds.amount);
-    button.style.width=(radius*16)+'%';
+    button.style.width=(4+radius*8)+'%';
     const [x,y]=coordinates(item);
     button.style.left=x+'%';
     button.style.top=y+'%';
     button.style.zIndex=String(100-Math.round(radius*90));
     button.dataset.phase=item.delta>=0?(item.accel>=0?'advance':'ease'):(item.accel>=0?'recover':'retreat');
-    button.textContent=radius>.3 ? item.name : '';
-    button.title=item.name+' · 占比變化 '+change(item.delta)+' · 加速度 '+change(item.accel);
+    button.textContent=item.name;
+    button.dataset.value=signedPercent(item.delta);
+    button.title=item.name+' · 相對均額 '+signedPercent(item.delta)+' · 熱度日變化 '+change(item.accel);
     button.setAttribute('aria-label',button.title);
     const row=byId('sectorRows').insertRow(),choice=document.createElement('button');
     choice.textContent=item.name;choice.onclick=()=>select(item.name);
     row.insertCell().append(choice);
-    for(const value of [money(item.amount),pct(item.share),change(item.delta),change(item.accel)]) row.insertCell().textContent=value;
+    for(const value of [money(item.amount),pct(item.share),signedPercent(item.delta),change(item.accel)]) row.insertCell().textContent=value;
   }
   select(frame.items.some(item=>item.name===selected)?selected:frame.items[0].name);
 }
@@ -104,21 +133,24 @@ async function refresh() {
       date, amounts: new Map(Object.entries(amounts)),
       total: Object.values(amounts).reduce((sum, value) => sum + value, 0)
     }));
-    if (reports.length < 3) throw new Error('比較日期不足');
+    if (reports.length < period+2) throw new Error('比較日期不足');
     const nextFrames = makeFrames(reports);
     if(nextFrames.some(frame=>!frame.items.length)) throw new Error('缺少可比較產業');
     frames=nextFrames;
     const all=frames.flatMap(frame=>frame.items);
-    bounds={x:Math.max(.01,...all.map(i=>Math.abs(scale(i.delta)))),y:Math.max(.01,...all.map(i=>Math.abs(scale(i.accel)))),amount:Math.max(...all.map(i=>i.amount))};
-    position=frames.length-1;
-    byId('timeline').max=position;
+    bounds={x:Math.max(50,50*Math.ceil(Math.max(...all.map(i=>i.delta))/50)),
+            y:Math.max(50,50*Math.ceil(Math.max(...all.map(i=>Math.abs(i.accel)))/50)),
+            amount:Math.max(...all.map(i=>i.amount))};
+    axisTicks();
+    position=0;
+    byId('timeline').max=frames.length-1;
     for(const id of ['timeline','play']) byId(id).disabled=frames.length<2;
     draw();
+    if (!document.hidden && frames.length>1 && !matchMedia("(prefers-reduced-motion: reduce)").matches) start();
   } catch(error) { byId('dates').textContent='無法更新 · '+error.message; }
   finally { byId('reload').disabled=false; }
 }
-byId('play').onclick=()=>{
-  if(timer){stop();return;}
+function start(){
   if(position===frames.length-1){
     plot.classList.add('rewind');
     position=0;
@@ -127,9 +159,10 @@ byId('play').onclick=()=>{
     plot.classList.remove('rewind');
   }
   draw();byId('play').textContent='暫停';
-  timer=setInterval(()=>{position++;draw();if(position===frames.length-1)stop();},1000);
-};
-function jump(n){stop();position=Math.max(0,Math.min(frames.length-1,n));draw();}
+  timer=setInterval(()=>{position++;draw();if(position===frames.length-1)stop();},850);
+}
+byId('play').onclick=()=>timer ? stop() : start();
+function jump(n){position=Math.max(0,Math.min(frames.length-1,n));draw();stop();}
 byId('timeline').oninput=e=>jump(Number(e.target.value));
 byId('prev').onclick=()=>jump(position-1);
 byId('next').onclick=()=>jump(position+1);

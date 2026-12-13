@@ -14,7 +14,7 @@
 
 ## GitHub Pages 與輪動資料
 
-網站由 GitHub Actions 發布 dist 目錄。資金輪動分頁直接讀取同站的 dist/data/sector_data.json，內容為證交所 BFIAMU 最近 22 個交易日的上市產業成交金額，可回放 20 個交易日。上櫃產業及法人買賣超未納入。
+網站由 GitHub Actions 發布 dist 目錄。資金輪動分頁直接讀取同站的 dist/data/sector_data.json，內容為證交所 BFIAMU 最近 41 個交易日的上市產業成交金額，可回放 20 個交易日。上櫃產業及法人買賣超未納入。
 
 工作流程在台灣時間週一至週五 15:30、18:30 排程更新，第二次用於補抓較晚公布的報表。也可從 Actions 手動執行 Update and publish TickPulse。收盤日期以資料檔為準。若下載失敗，已發布的網站會保留上次成功的資料。
 
