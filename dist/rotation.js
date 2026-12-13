@@ -17,6 +17,47 @@ const coordinates = item => [
   item.delta < 0 ? 72 + 64 * item.delta / 100 : 72 + 21 * item.delta / bounds.x,
   50 - 42 * item.accel / bounds.y
 ];
+// When both signs flip, separate the two axis crossings in the visual transition.
+function opposite(a,b) {
+  return a.delta*b.delta<0 && a.accel*b.accel<0;
+}
+function interpolate(start,end,t) {
+  const mix=(a,b,u)=>a+(b-a)*u;
+  const ease=u=>u*u*(3-2*u);
+  const turn=opposite(start,end);
+  const horizontal=turn ? ease(Math.max(0,2*t-1)) : ease(t);
+  const vertical=turn ? ease(Math.min(1,2*t)) : ease(t);
+  return {delta:mix(start.delta,end.delta,horizontal),accel:mix(start.accel,end.accel,vertical)};
+}
+function place(button,item) {
+  const [x,y]=coordinates(item);
+  button.style.left=x+'%';
+  button.style.top=y+'%';
+  button.dataset.phase=item.delta>=0?(item.accel>=0?'advance':'ease'):(item.accel>=0?'recover':'retreat');
+}
+let motion;
+function finishMotion() {
+  if (motion===undefined) return;
+  cancelAnimationFrame(motion);
+  motion=undefined;
+  for (const item of frames[position].items) place(buttons.get(item.name),item);
+  plot.classList.remove('moving');
+}
+function transition(previous) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const starts=new Map(previous.items.map(item=>[item.name,item]));
+  const pairs=frames[position].items.filter(end=>starts.has(end.name))
+    .map(end=>({start:starts.get(end.name),end,button:buttons.get(end.name)}));
+  const began=performance.now();
+  plot.classList.add('moving');
+  function paint(now) {
+    const progress=Math.min(1,(now-began)/1000);
+    for (const {start,end,button} of pairs) place(button,interpolate(start,end,progress));
+    if (progress<1) motion=requestAnimationFrame(paint);
+    else finishMotion();
+  }
+  paint(began);
+}
 function axisTicks() {
   const ticks = byId('ticks');
   ticks.replaceChildren();
@@ -33,14 +74,19 @@ function axisTicks() {
 }
 function track(name) {
   const path=[];
+  let previous;
   for (const frame of frames.slice(Math.max(0,position-4),position+1)) {
     const item=frame.items.find(item=>item.name===name);
-    if (item) path.push(coordinates(item).join(','));
-    else path.length=0;
+    if (item) {
+      if (previous && opposite(previous,item)) path.push(coordinates({delta:previous.delta,accel:item.accel}).join(','));
+      path.push(coordinates(item).join(','));
+    } else path.length=0;
+    previous=item;
   }
   byId('track').setAttribute('points',path.join(' '));
 }
 function stop() {
+  finishMotion();
   clearInterval(timer);
   timer=undefined;
   byId('play').textContent=frames.length && position===frames.length-1 ? '重播' : '播放';
@@ -106,11 +152,8 @@ function draw() {
     button.hidden=false;
     const radius=Math.sqrt(item.amount/bounds.amount);
     button.style.width=(4+radius*8)+'%';
-    const [x,y]=coordinates(item);
-    button.style.left=x+'%';
-    button.style.top=y+'%';
+    place(button,item);
     button.style.zIndex=String(100-Math.round(radius*90));
-    button.dataset.phase=item.delta>=0?(item.accel>=0?'advance':'ease'):(item.accel>=0?'recover':'retreat');
     button.textContent=item.name;
     button.dataset.value=signedPercent(item.delta);
     button.title=item.name+' · 相對均額 '+signedPercent(item.delta)+' · 熱度日變化 '+change(item.accel);
@@ -151,6 +194,7 @@ async function refresh() {
   finally { byId('reload').disabled=false; }
 }
 function start(){
+  finishMotion();
   if(position===frames.length-1){
     plot.classList.add('rewind');
     position=0;
@@ -159,10 +203,24 @@ function start(){
     plot.classList.remove('rewind');
   }
   draw();byId('play').textContent='暫停';
-  timer=setInterval(()=>{position++;draw();if(position===frames.length-1)stop();},850);
+  timer=setInterval(()=>{
+    finishMotion();
+    if(position===frames.length-1){stop();return;}
+    const previous=frames[position++];
+    draw();
+    transition(previous);
+  },1200);
 }
 byId('play').onclick=()=>timer ? stop() : start();
-function jump(n){position=Math.max(0,Math.min(frames.length-1,n));draw();stop();}
+function jump(n){
+  stop();
+  const previous=position;
+  position=Math.max(0,Math.min(frames.length-1,n));
+  draw();
+  if (position===frames.length-1) byId('play').textContent='重播';
+  else byId('play').textContent='播放';
+  if(Math.abs(previous-position)===1) transition(frames[previous]);
+}
 byId('timeline').oninput=e=>jump(Number(e.target.value));
 byId('prev').onclick=()=>jump(position-1);
 byId('next').onclick=()=>jump(position+1);
