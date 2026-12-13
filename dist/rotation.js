@@ -25,88 +25,121 @@ async function readDay(day) {
   if (!total || !/^\d{8}$/.test(payload.date)) throw new Error('產業資料格式異常');
   return {date:payload.date,total,amounts};
 }
-async function previousReport(latest) {
-  const cursor = new Date(dayLabel(latest.date).replaceAll('/','-')+'T12:00:00Z');
-  for (let i=0;i<30;i++) {
-    cursor.setUTCDate(cursor.getUTCDate()-1);
-    if ([0,6].includes(cursor.getUTCDay())) continue;
-    const day = cursor.toISOString().slice(0,10).replaceAll('-','');
-    const report = await readDay(day);
-    if (report && report.date === day) return report;
-  }
-  throw new Error('找不到前一交易日');
+let frames=[];
+let position=0;
+let selected='';
+let timer;
+let bounds;
+const plot=byId('bubbles');
+const buttons=new Map();
+const scale=value=>Math.asinh(value/0.15);
+function stop() {
+  clearInterval(timer);
+  timer=undefined;
+  byId('play').textContent='播放';
 }
-function placeBubbles(items) {
-  const circles = [];
-  for (const item of items) {
-    if (!item.amount) continue;
-    const r = Math.sqrt(item.amount/items[0].amount)*100;
-    let x=0,y=0;
-    for (let step=0;circles.some(c => Math.hypot(x-c.x,y-c.y)<r+c.r+2);step++) {
-      const angle = step*2.399963;
-      const distance = Math.sqrt(step)*3;
-      x = Math.cos(angle)*distance;
-      y = Math.sin(angle)*distance;
+function makeFrames(reports) {
+  return reports.slice(2).map((today,i)=>{
+    const before=reports[i+1],older=reports[i];
+    const items=[];
+    for(const [name,amount] of today.amounts) {
+      if(!before.amounts.has(name)||!older.amounts.has(name)) continue;
+      const share=100*amount/today.total;
+      const prior=100*before.amounts.get(name)/before.total;
+      const delta=share-prior;
+      const accel=delta-(prior-100*older.amounts.get(name)/older.total);
+      items.push({name,amount,share,prior,delta,accel});
     }
-    circles.push({item,x,y,r});
-  }
-  return circles;
+    return {date:today.date,items:items.sort((a,b)=>b.amount-a.amount)};
+  });
 }
-function render(items) {
-  const plot = byId('bubbles');
-  const rows = byId('sectorRows');
-  plot.replaceChildren();
-  rows.replaceChildren();
-  const buttons = [];
-  function select(item) {
-    byId('sectorName').textContent = item.name;
-    const list = byId('details');
-    list.replaceChildren();
-    for (const [label,value] of [['成交金額',money(item.amount)+' 億元'],['當日成交占比',pct(item.share)],['前日成交占比',pct(item.before)],['占比變化',change(item.delta)]]) {
-      const term=document.createElement('dt'),detail=document.createElement('dd');
-      term.textContent=label; detail.textContent=value; list.append(term,detail);
+function select(name) {
+  const item=frames[position].items.find(item=>item.name===name);
+  if(!item) return;
+  selected=name;
+  byId('sectorName').textContent=name;
+  const details=byId('details');
+  details.replaceChildren();
+  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['前日占比',pct(item.prior)],['占比變化',change(item.delta)],['變化加速度',change(item.accel)]]) {
+    const dt=document.createElement('dt'),dd=document.createElement('dd');
+    dt.textContent=k;dd.textContent=v;details.append(dt,dd);
+  }
+  for(const [key,el] of buttons) el.setAttribute('aria-pressed',String(name===key));
+  for(const el of byId('sectorRows').querySelectorAll('button')) el.setAttribute('aria-pressed',String(el.textContent===name));
+}
+function draw() {
+  const frame=frames[position];
+  byId('timeline').value=position;
+  byId('dates').textContent=dayLabel(frame.date)+' 盤後 · '+(position+1)+' / '+frames.length+' 個交易日';
+  byId('prev').disabled=position===0;
+  byId('next').disabled=position===frames.length-1;
+  byId('sectorRows').replaceChildren();
+  for(const button of buttons.values()) button.hidden=true;
+  for(const item of frame.items) {
+    let button=buttons.get(item.name);
+    if(!button) {
+      button=document.createElement('button');
+      button.className='orbit';
+      button.onclick=()=>select(item.name);
+      buttons.set(item.name,button);plot.append(button);
     }
-    for (const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.name===item.name));
+    button.hidden=false;
+    const radius=Math.sqrt(item.amount/bounds.amount);
+    button.style.width=(radius*16)+'%';
+    button.style.left=(50+40*scale(item.delta)/bounds.x)+'%';
+    button.style.top=(50-36*scale(item.accel)/bounds.y)+'%';
+    button.style.zIndex=String(100-Math.round(radius*90));
+    button.dataset.phase=item.delta>=0?(item.accel>=0?'advance':'ease'):(item.accel>=0?'recover':'retreat');
+    button.textContent=radius>.3 ? item.name : '';
+    button.title=item.name+' · 占比變化 '+change(item.delta)+' · 加速度 '+change(item.accel);
+    button.setAttribute('aria-label',button.title);
+    const row=byId('sectorRows').insertRow(),choice=document.createElement('button');
+    choice.textContent=item.name;choice.onclick=()=>select(item.name);
+    row.insertCell().append(choice);
+    for(const value of [money(item.amount),pct(item.share),change(item.delta),change(item.accel)]) row.insertCell().textContent=value;
   }
-  const circles=placeBubbles(items);
-  const left=Math.min(...circles.map(c=>c.x-c.r))-4, top=Math.min(...circles.map(c=>c.y-c.r))-4;
-  const width=Math.max(...circles.map(c=>c.x+c.r))-left+4, height=Math.max(...circles.map(c=>c.y+c.r))-top+4;
-  plot.style.aspectRatio=width+'/'+height;
-  for (const {item,x,y,r} of circles) {
-    const button=document.createElement('button');
-    button.className='sectorBubble '+(item.delta>0?'gain':item.delta<0?'loss':'flat');
-    button.style.left=(x-r-left)/width*100+'%'; button.style.top=(y-r-top)/height*100+'%';
-    button.style.width=2*r/width*100+'%'; button.style.height=2*r/height*100+'%';
-    button.title=item.name+' · '+money(item.amount)+' 億元 · '+change(item.delta);
-    button.setAttribute('aria-label',button.title); button.dataset.name=item.name;
-    if (r/width>0.06) button.textContent=item.name;
-    button.onclick=()=>select(item);
-    plot.append(button); buttons.push(button);
-  }
-  for (const item of items) {
-    const row=rows.insertRow(),button=document.createElement('button');
-    button.textContent=item.name; button.onclick=()=>select(item); button.dataset.name=item.name;
-    row.insertCell().append(button); buttons.push(button);
-    for (const value of [money(item.amount),pct(item.share),change(item.delta)]) row.insertCell().textContent=value;
-  }
-  select(items[0]);
+  select(frame.items.some(item=>item.name===selected)?selected:frame.items[0].name);
 }
 async function refresh() {
+  stop();
   byId('reload').disabled=true;
   try {
-    const today=await readDay();
-    if (!today) throw new Error('最近交易日尚無資料');
-    const before=await previousReport(today);
-    const items=[];
-    for (const [name,amount] of today.amounts) {
-      if (!before.amounts.has(name)) throw new Error('兩日產業分類不一致');
-      const share=amount/today.total*100, prior=before.amounts.get(name)/before.total*100;
-      items.push({name,amount,share,before:prior,delta:share-prior});
+    const latest=await readDay();
+    if(!latest) throw new Error('尚無盤後資料');
+    const reports=[latest];
+    const cursor=new Date(dayLabel(latest.date).replaceAll('/','-')+'T12:00:00Z');
+    for(let batch=0;reports.length<22 && batch<16;batch++) {
+      const dates=[];
+      while(dates.length<Math.min(3,22-reports.length)) {
+        cursor.setUTCDate(cursor.getUTCDate()-1);
+        if(![0,6].includes(cursor.getUTCDay())) dates.push(cursor.toISOString().slice(0,10).replaceAll('-',''));
+      }
+      const days=await Promise.all(dates.map(readDay));
+      days.forEach((report,i)=>{if(report?.date===dates[i]) reports.push(report);});
     }
-    render(items.sort((a,b)=>b.amount-a.amount));
-    byId('dates').textContent=dayLabel(today.date)+' 盤後 · 比較 '+dayLabel(before.date)+' · '+items.length+' 個產業';
-  } catch(error) { byId('dates').textContent='資料更新失敗 · '+error.message; }
+    if(reports.length<3) throw new Error('比較日期不足');
+    const nextFrames=makeFrames(reports.reverse());
+    if(nextFrames.some(frame=>!frame.items.length)) throw new Error('缺少可比較產業');
+    frames=nextFrames;
+    const all=frames.flatMap(frame=>frame.items);
+    bounds={x:Math.max(.01,...all.map(i=>Math.abs(scale(i.delta)))),y:Math.max(.01,...all.map(i=>Math.abs(scale(i.accel)))),amount:Math.max(...all.map(i=>i.amount))};
+    position=frames.length-1;
+    byId('timeline').max=position;
+    for(const id of ['timeline','play']) byId(id).disabled=frames.length<2;
+    draw();
+  } catch(error) { byId('dates').textContent='無法更新 · '+error.message; }
   finally { byId('reload').disabled=false; }
 }
+byId('play').onclick=()=>{
+  if(timer){stop();return;}
+  if(position===frames.length-1)position=0;
+  draw();byId('play').textContent='暫停';
+  timer=setInterval(()=>{position++;draw();if(position===frames.length-1)stop();},1000);
+};
+function jump(n){stop();position=Math.max(0,Math.min(frames.length-1,n));draw();}
+byId('timeline').oninput=e=>jump(Number(e.target.value));
+byId('prev').onclick=()=>jump(position-1);
+byId('next').onclick=()=>jump(position+1);
 byId('reload').onclick=refresh;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
 refresh();
