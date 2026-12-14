@@ -1,5 +1,5 @@
-const cacheName = 'market-pulse-v20';
-const assets = ['./index.html','./rotation.html','./rotation.js?v=19','./style.css?v=20','./klinecharts.min.js','./live.js?v=14','./app.js?v=14','./manifest.webmanifest?v=14','./icon-192.png','./icon-512.png'];
+const cacheName = 'market-pulse-v21';
+const assets = ['./index.html','./rotation.html','./rotation.js?v=21','./style.css?v=20','./style.css?v=21','./klinecharts.min.js','./live.js?v=14','./app.js?v=14','./manifest.webmanifest?v=14','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
   await cache.addAll(assets.map(asset => new Request(asset,{cache:'reload'})));

@@ -5,6 +5,9 @@ const pct = n => n.toFixed(2)+'%';
 const change = n => (n>0?'+':'')+n.toFixed(2)+' 個百分點';
 const dayLabel = day => day.slice(0,4)+'/'+day.slice(4,6)+'/'+day.slice(6);
 let frames=[];
+let themes={};
+let historyRows=[];
+let themeMode=true;
 let position=0;
 let selected='';
 let timer;
@@ -19,23 +22,13 @@ const coordinates = item => [
   item.delta < 0 ? 72 + 64 * item.delta / 100 : 72 + 21 * item.delta / bounds.x,
   50 - 42 * item.accel / bounds.y
 ];
-// When both signs flip, separate the two axis crossings in the visual transition.
-function opposite(a,b) {
-  return a.delta*b.delta<0 && a.accel*b.accel<0;
-}
-function interpolate(start,end,t) {
-  const mix=(a,b,u)=>a+(b-a)*u;
-  const ease=u=>u*u*(3-2*u);
-  const turn=opposite(start,end);
-  const horizontal=turn ? ease(Math.max(0,2*t-1)) : ease(t);
-  const vertical=turn ? ease(Math.min(1,2*t)) : ease(t);
-  return {delta:mix(start.delta,end.delta,horizontal),accel:mix(start.accel,end.accel,vertical)};
-}
 function place(button,item) {
-  const [x,y]=coordinates(item);
+  setPoint(button,...coordinates(item));
+}
+function setPoint(button,x,y) {
   button.style.left=x+'%';
   button.style.top=y+'%';
-  button.dataset.phase=item.delta>=0?(item.accel>=0?'advance':'ease'):(item.accel>=0?'recover':'retreat');
+  button.dataset.phase=x>=72?(y<=50?'advance':'ease'):(y<=50?'recover':'retreat');
 }
 let motion;
 function finishMotion() {
@@ -49,12 +42,15 @@ function transition(previous) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const starts=new Map(previous.items.map(item=>[item.name,item]));
   const pairs=frames[position].items.filter(end=>starts.has(end.name))
-    .map(end=>({start:starts.get(end.name),end,button:buttons.get(end.name)}));
+    .map(end=>({from:coordinates(starts.get(end.name)),to:coordinates(end),button:buttons.get(end.name)}));
   const began=performance.now();
   plot.classList.add('moving');
   function paint(now) {
     const progress=Math.min(1,(now-began)/moveMs);
-    for (const {start,end,button} of pairs) place(button,interpolate(start,end,progress));
+    const t=progress*progress*(3-2*progress);
+    for (const {from,to,button} of pairs) {
+      setPoint(button,from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t);
+    }
     if (progress<1) motion=requestAnimationFrame(paint);
     else finishMotion();
   }
@@ -76,14 +72,11 @@ function axisTicks() {
 }
 function track(name) {
   const path=[];
-  let previous;
   for (const frame of frames.slice(Math.max(0,position-4),position+1)) {
     const item=frame.items.find(item=>item.name===name);
     if (item) {
-      if (previous && opposite(previous,item)) path.push(coordinates({delta:previous.delta,accel:item.accel}).join(','));
       path.push(coordinates(item).join(','));
     } else path.length=0;
-    previous=item;
   }
   byId('track').setAttribute('points',path.join(' '));
 }
@@ -109,11 +102,14 @@ function makeFrames(reports) {
   return reports.slice(period+1).map((today,i)=>{
     const index = i+period+1;
     const items=[];
+    const yesterday=reports[index-1];
     for (const [name,{average,delta}] of heatHistory[index]) {
       const prior = heatHistory[index-1].get(name);
       if (!prior) continue;
       const amount=today.amounts.get(name);
-      items.push({name,amount,average,share:100*amount/today.total,delta,accel:delta-prior.delta});
+      const share=100*amount/today.total;
+      const shareGain=share-100*yesterday.amounts.get(name)/yesterday.total;
+      items.push({name,amount,average,share,shareGain,delta,accel:delta-prior.delta});
     }
     return {date:today.date,items:items.sort((a,b)=>b.amount-a.amount)};
   });
@@ -124,17 +120,30 @@ function select(name) {
   selected=name;
   track(name);
   byId('sectorName').textContent=name;
+  byId('members').textContent=themeMode ? '代表股　'+Object.entries(themes[name]).map(([code,label])=>label+' '+code).join('、') : '';
   const details=byId('details');
   details.replaceChildren();
-  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['前 20 日均額',money(item.average)+' 億元'],['相對均額',signedPercent(item.delta)],['熱度日變化',change(item.accel)]]) {
+  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['占比較昨日',change(item.shareGain)],['前 20 日均額',money(item.average)+' 億元'],['相對均額',signedPercent(item.delta)],['熱度日變化',change(item.accel)]]) {
     const dt=document.createElement('dt'),dd=document.createElement('dd');
     dt.textContent=k;dd.textContent=v;details.append(dt,dd);
   }
   for(const [key,el] of buttons) el.setAttribute('aria-pressed',String(name===key));
   for(const el of byId('sectorRows').querySelectorAll('button')) el.setAttribute('aria-pressed',String(el.textContent===name));
 }
+function relay(frame) {
+  const sorted=[...frame.items].sort((a,b)=>b.shareGain-a.shareGain);
+  const gaining=sorted.find(item=>item.shareGain>0 && item.accel>0 && item.delta>0);
+  const fading=sorted.slice().reverse().find(item=>item.shareGain<0 && item.accel<0);
+  for(const [id,item] of [['gaining',gaining],['fading',fading]]) {
+    const button=byId(id);
+    button.disabled=!item;
+    button.textContent=item ? item.name+'　'+change(item.shareGain) : '今日無符合題材';
+    button.onclick=item ? ()=>select(item.name) : null;
+  }
+}
 function draw() {
   const frame=frames[position];
+  if(themeMode) relay(frame);
   byId('timeline').value=position;
   byId('dates').textContent=dayLabel(frame.date)+' 盤後 · '+(position+1)+' / '+frames.length+' 個交易日';
   byId('prev').disabled=position===0;
@@ -167,17 +176,20 @@ function draw() {
   }
   select(frame.items.some(item=>item.name===selected)?selected:frame.items[0].name);
 }
-async function refresh() {
-  stop();
-  byId('reload').disabled=true;
-  try {
-    const response = await fetch('./data/sector_data.json', {cache:'no-cache'});
-    if (!response.ok) throw new Error('無法讀取盤後資料檔');
-    const history = await response.json();
-    const reports = history.map(({date, amounts}) => ({
-      date, amounts: new Map(Object.entries(amounts)),
-      total: Object.values(amounts).reduce((sum, value) => sum + value, 0)
-    }));
+function showView(date) {
+    const reports=historyRows.map(row=>{
+      const amounts=new Map(Object.entries(row.amounts));
+      if (!themeMode) return {date:row.date,amounts,total:[...amounts.values()].reduce((a,b)=>a+b,0)};
+      const groups=new Map();
+      for(const [name,members] of Object.entries(themes)) {
+        const values=Object.keys(members).map(code=>row.stocks?.[code]);
+        if(!values.every(Number.isFinite)) throw new Error('題材成分股資料不完整');
+        groups.set(name,values.reduce((a,b)=>a+b,0));
+      }
+      const total=[...groups.values()].reduce((a,b)=>a+b,0);
+      if(!total) throw new Error('題材成交資料不足');
+      return {date:row.date, amounts:groups,total};
+    });
     if (reports.length < period+2) throw new Error('比較日期不足');
     const nextFrames = makeFrames(reports);
     if(nextFrames.some(frame=>!frame.items.length)) throw new Error('缺少可比較產業');
@@ -187,13 +199,33 @@ async function refresh() {
             y:Math.max(50,50*Math.ceil(Math.max(...all.map(i=>Math.abs(i.accel)))/50)),
             amount:Math.max(...all.map(i=>i.amount))};
     axisTicks();
-    position=0;
+    const found=frames.findIndex(frame=>frame.date===date);
+    position=found<0 ? frames.length-1 : found;
+    byId('relay').hidden=!themeMode;
+    byId('groupLabel').textContent=themeMode?'題材':'產業';
+    byId('source').href='https://www.twse.com.tw/zh/trading/'+(themeMode?'historical/mi-index.html':'indices/bfiamu.html');
+    byId('scope').textContent=themeMode?'占比以所列題材代表股成交金額合計為分母，每檔股票只計入一個題材。':'占比以所列產業成交金額合計為分母，電子與化學生技醫療採子類別計算。';
     byId('timeline').max=frames.length-1;
     for(const id of ['timeline','play']) byId(id).disabled=frames.length<2;
     draw();
-    if (!document.hidden && frames.length>1 && !matchMedia("(prefers-reduced-motion: reduce)").matches) start();
+    stop();
+}
+async function refresh() {
+  stop();
+  byId('reload').disabled=true;
+  byId('view').disabled=true;
+  try {
+    const [history,groups]=await Promise.all(['sector_data.json','themes.json'].map(async file=>{
+      const response=await fetch('./data/'+file,{cache:'no-cache'});
+      if(!response.ok) throw new Error('無法讀取盤後資料檔');
+      return response.json();
+    }));
+    historyRows=history;
+    themes=groups;
+    showView();
+
   } catch(error) { byId('dates').textContent='無法更新 · '+error.message; }
-  finally { byId('reload').disabled=false; }
+  finally { byId('reload').disabled=false;byId('view').disabled=!frames.length; }
 }
 function start(){
   finishMotion();
@@ -226,6 +258,11 @@ function jump(n){
 byId('timeline').oninput=e=>jump(Number(e.target.value));
 byId('prev').onclick=()=>jump(position-1);
 byId('next').onclick=()=>jump(position+1);
+byId('view').onchange=()=>{
+  stop();
+  themeMode=byId('view').value==='theme';
+  showView(frames[position].date);
+};
 byId('reload').onclick=refresh;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
 refresh();

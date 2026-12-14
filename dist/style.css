@@ -112,3 +112,10 @@ footer{justify-content:space-between;flex-wrap:wrap;padding:8px 3px}
 #bubbles.moving .orbit::after{visibility:hidden}
 
 @media(max-width:400px){header .brand{grid-row:2;grid-column:1/-1;justify-self:start}header .topright{grid-row:3}}
+
+.rotationHead{flex-wrap:wrap}
+.rotationHead label{margin-left:auto}
+#relay{padding:10px 12px;margin:10px 0;background:#edf6f5;border-radius:6px}
+.relayPair{display:flex;gap:10px 24px;flex-wrap:wrap}
+#relay h2{font-size:16px;margin:0 0 8px}
+#relay p,#members{font-size:13px}

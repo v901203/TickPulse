@@ -19,3 +19,11 @@
 工作流程在台灣時間週一至週五 15:30、18:30 排程更新，第二次用於補抓較晚公布的報表。也可從 Actions 手動執行 Update and publish TickPulse。收盤日期以資料檔為準。若下載失敗，已發布的網站會保留上次成功的資料。
 
 本機可用 Python 3.9 以上及 curl 執行 python scripts/update_rotation.py 更新相同資料檔。GitHub Pages 提供靜態頁面，本機 Node 盤中報價代理仍需自行執行。
+
+### 題材接棒觀察
+
+資金輪動分頁預設顯示最近一個盤後交易日。題材代表股列於 dist/data/themes.json，每檔股票只計一次。更新腳本讀取證交所 MI_INDEX 個股每日成交金額，使用相同代表股回算整段回放。點選候選題材可查看成員。產業檢視沿用 BFIAMU。題材是 TickPulse 選取的代表股組合，成交占比的分母是這些股票的成交金額合計。
+
+升溫候選須同時符合成交額高於自身前 20 日均額、相對均額的增幅較昨日提高、題材成交占比增加，再以占比增幅排序。降溫題材按熱度下降者的占比減幅排序。兩者顯示同一天的相對變化，無法辨識同一筆資金的去向。
+
+分組參考 [台灣電路板協會的載板產業報導](https://www.tpca.org.tw/web/news_detail.php?menu_no=183&mod_no=3&news_no=500563)、[產業價值鏈資訊平台的印刷電路板產業鏈](https://ic.tpex.org.tw/introduce.php?ic=L000)。

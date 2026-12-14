@@ -38,6 +38,29 @@ def report(day=None):
     return {"date": date, "amounts": amounts}
 
 
+def stock_amounts(day, codes):
+    url = ("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
+           f"?response=json&type=ALLBUT0999&date={day}")
+    data = json.loads(subprocess.check_output(["curl", "--fail", "--silent", "--show-error",
+                                               "--retry", "3", "--max-time", "45", url]))
+    if data.get("stat") != "OK" or data.get("date") != day:
+        raise ValueError(f"Missing TWSE stock report for {day}")
+    table = next(t for t in data["tables"] if "證券代號" in t.get("fields", []))
+    code_col = table["fields"].index("證券代號")
+    amount_col = table["fields"].index("成交金額")
+    amounts = {}
+    for row in table["data"]:
+        code = row[code_col].strip()
+        if code in codes:
+            value = str(row[amount_col]).replace(",", "")
+            if not re.fullmatch(r"[0-9]+", value):
+                raise ValueError(f"Incomplete turnover: {day} {code}")
+            amounts[code] = int(value)
+    if amounts.keys() != codes:
+        raise ValueError(f"Missing constituents: {day} {codes - amounts.keys()}")
+    return amounts
+
+
 def main():
     latest = report()
     saved = json.loads(OUTPUT.read_text("utf-8")) if OUTPUT.exists() else []
@@ -60,6 +83,13 @@ def main():
         cursor -= timedelta(days=1)
     if len(reports) != 41:
         raise ValueError("Insufficient history")
+    themes = json.loads(OUTPUT.with_name("themes.json").read_text("utf-8"))
+    codes = {code for members in themes.values() for code in members}
+    if len(codes) != sum(map(len, themes.values())):
+        raise ValueError("Theme constituents must be unique")
+    for item in reports:
+        if item.get("stocks", {}).keys() != codes:
+            item["stocks"] = stock_amounts(item["date"], codes)
     OUTPUT.parent.mkdir(exist_ok=True)
     tmp = OUTPUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(reports[::-1], ensure_ascii=False, separators=(",", ":")) + "\n",
