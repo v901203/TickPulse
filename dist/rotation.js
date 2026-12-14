@@ -12,6 +12,8 @@ let bounds;
 const plot=byId('bubbles');
 const buttons=new Map();
 const period = 20;
+const moveMs = 1800;
+const holdMs = 600;
 const signedPercent = n => (n > 0 ? '+' : '') + n.toFixed(0) + '%';
 const coordinates = item => [
   item.delta < 0 ? 72 + 64 * item.delta / 100 : 72 + 21 * item.delta / bounds.x,
@@ -51,7 +53,7 @@ function transition(previous) {
   const began=performance.now();
   plot.classList.add('moving');
   function paint(now) {
-    const progress=Math.min(1,(now-began)/1000);
+    const progress=Math.min(1,(now-began)/moveMs);
     for (const {start,end,button} of pairs) place(button,interpolate(start,end,progress));
     if (progress<1) motion=requestAnimationFrame(paint);
     else finishMotion();
@@ -209,7 +211,7 @@ function start(){
     const previous=frames[position++];
     draw();
     transition(previous);
-  },1200);
+  },moveMs+holdMs);
 }
 byId('play').onclick=()=>timer ? stop() : start();
 function jump(n){
