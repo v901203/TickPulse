@@ -23,7 +23,8 @@ jobs:
         if: github.event_name != 'push'
         run: |
           python3 scripts/update_rotation.py
-          git add dist/data/sector_data.json
+          python3 scripts/update_futures.py
+          git add dist/data/sector_data.json dist/data/tx_daily.json
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

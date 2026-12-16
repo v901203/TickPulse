@@ -87,6 +87,7 @@ function watchSnapshot(symbol,onCandles,setQuote) {
   const controller = new AbortController();
   let timer;
   let running = false;
+  let history = [];
   $('snapshotPrice').textContent = '讀取延遲行情中';
   $('snapshotMove').textContent = '';
   $('snapshotTime').textContent = '';
@@ -95,6 +96,16 @@ function watchSnapshot(symbol,onCandles,setQuote) {
     running = true;
     clearTimeout(timer);
     try {
+      if (futures && !history.length) {
+        try {
+          const response = await fetch('./data/tx_daily.json',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]),cache:'no-cache'});
+          if (response.ok) history = await response.json();
+          if (controller.signal.aborted) return;
+          if (history.length) onCandles(history);
+        } catch {
+          if (controller.signal.aborted) return;
+        }
+      }
       const {rows,delta,percent,caption} = await delayedQuote(ticker,controller.signal);
       if (controller.signal.aborted) return;
       const latest = rows.at(-1);
@@ -105,10 +116,11 @@ function watchSnapshot(symbol,onCandles,setQuote) {
       $('snapshotMove').className = delta ? tone(delta) : '';
       $('snapshotTime').textContent = 'TradingView · '+caption+' · 日 K 起始日 '+date+' · 查詢 '+time+'（台北）';
       updateListQuote(symbol.code,latest.close,delta,percent,date+' · '+caption);
-      onCandles(rows);
+      const bars = history.length ? history.concat(rows.filter(row=>row.timestamp>history.at(-1).timestamp)) : rows;
+      onCandles(bars);
       if (futures) {
         setQuote(latest.close,delta,percent);
-        $('feed').textContent = caption+' · 最近 '+rows.length+' 根日 K';
+        $('feed').textContent = caption+' · '+bars.length+' 根日 K';
       }
     } catch {
       if (controller.signal.aborted) return;
