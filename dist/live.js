@@ -117,7 +117,75 @@ function watchKraken(code, period, onCandles, onQuote, onStatus) {
   };
 }
 
-const twseIntervals = ['1日','1週','1月'];
+const twseIntervals = ['1分','1時','1日','1週','1月'];
+
+function watchTwIntraday(code,period,key,onCandles,onQuote,onStatus) {
+  const minutes = period === '1分' ? 1 : 60;
+  const label = minutes+' 分 K';
+  const symbol = code === 'TAIEX' ? 'IX0001' : code;
+  const controller = new AbortController();
+  const candles = new Map();
+  let timer;
+  const futures = code === 'TXF1!';
+  const historyLoaded = new Set();
+  async function load(source,session) {
+    const historical = source === 'historical';
+    const market = futures ? 'futopt' : 'stock';
+    const ticker = futures && historical ? 'TXF' : symbol;
+    const params = new URLSearchParams({timeframe:minutes});
+    if (futures && historical) params.set('contractMonth','1!');
+    if (session === 'afterhours') params.set('session',session);
+    const url = 'https://api.fugle.tw/marketdata/v1.0/'+market+'/'+source+'/candles/'+encodeURIComponent(ticker)+'?'+params;
+    const response = await fetch(url,{
+      headers:{'X-API-KEY':key},cache:'no-store',redirect:'error',
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])
+    });
+    if (response.status === 404) return;
+    if ([401,403].includes(response.status)) throw new Error('金鑰無效或權限不足');
+    if (response.status === 429) throw new Error('已達查詢上限');
+    if (!response.ok) throw new Error('無法載入分 K');
+    const result = await response.json();
+    const matches = futures ? (historical ? result.product === 'TXF' : result.symbol?.startsWith('TXF')) : result.symbol === symbol;
+    if (!matches || !Array.isArray(result.data)) throw new Error('行情格式異常');
+    for (const bar of result.data) {
+      const timestamp = Date.parse(bar.date);
+      const {open,high,low,close,volume} = bar;
+      if (Number.isFinite(timestamp) && [open,high,low,close].every(Number.isFinite)) {
+        candles.set(timestamp,{timestamp,open,high,low,close,volume:volume ?? 0});
+      }
+    }
+  }
+  async function refresh() {
+    let issue = '';
+    if (document.hidden) {
+      timer = setTimeout(refresh,minutes === 1 ? 15000 : 60000);
+      return;
+    }
+    for (const session of futures ? ['regular','afterhours'] : ['regular']) {
+      for (const source of historyLoaded.has(session) ? ['intraday'] : ['historical','intraday']) {
+        try {
+          await load(source,session);
+          if (source === 'historical') historyLoaded.add(session);
+        } catch (error) {
+          issue = error.name === 'Error' ? error.message : '行情連線失敗';
+        }
+        if (controller.signal.aborted) return;
+      }
+    }
+    const rows = [...candles.values()].sort((first,second)=>first.timestamp-second.timestamp);
+    if (rows.length) {
+      onCandles(rows);
+      const close = rows.at(-1).close;
+      const prior = rows.at(-2)?.close;
+      onQuote(close,prior ? close-prior : null,prior ? (close/prior-1)*100 : null);
+    }
+    onStatus('富果 · '+(issue || (rows.length ? label : '暫無分 K')));
+    timer = setTimeout(refresh,minutes === 1 ? 15000 : 60000);
+  }
+  onStatus('富果 · 讀取'+label);
+  refresh();
+  return () => { controller.abort(); clearTimeout(timer); };
+}
 
 function watchTwse(code, period, onCandles, onQuote, onStatus) {
   const controller = new AbortController();
@@ -341,12 +409,13 @@ function watchFugleQuote(code,key,onSnapshot,onStatus) {
     document.removeEventListener('visibilitychange',visibility);
   };
 }
-const usIntervals = {'1日':'1day','1週':'1week','1月':'1month'};
+const usIntervals = {'1時':'1h','1日':'1day','1週':'1week','1月':'1month'};
 function watchUsStock(code,period,key,onCandles,onQuote,onStatus) {
   const controller = new AbortController();
   onStatus('Twelve Data · 載入美股');
   async function load() {
     const query = new URLSearchParams({symbol:code,interval:usIntervals[period],outputsize:'300',country:'United States'});
+    if (period === '1時') query.set('timezone','UTC');
     const response = await fetch('https://api.twelvedata.com/time_series?'+query,{
       headers:{Authorization:'apikey '+key},cache:'no-store',redirect:'error',
       signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])
@@ -361,7 +430,7 @@ function watchUsStock(code,period,key,onCandles,onQuote,onStatus) {
       return;
     }
     const rows = payload.values.flatMap(item => {
-      const timestamp = Date.parse(item.datetime+'T12:00:00Z');
+      const timestamp = Date.parse(period === '1時' ? item.datetime.replace(' ','T')+'Z' : item.datetime+'T12:00:00Z');
       const {open,high,low,close,volume} = item;
       const prices = [open,high,low,close].map(Number);
       if (!Number.isFinite(timestamp) || !prices.every(value => Number.isFinite(value) && value > 0)) return [];

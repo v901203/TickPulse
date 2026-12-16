@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const instruments = [
+  ['TXF1!','台指期近月連續合約（日夜盤）','期貨','點'],
   ['BTC','Bitcoin','加密','USD'], ['ETH','Ethereum','加密','USD'], ['SOL','Solana','加密','USD'],
   ['TAIEX','台灣大盤（加權指數）','台股','點'], ['2330','台積電','台股','TWD'], ['2317','鴻海','台股','TWD'],
   ['2454','聯發科','台股','TWD'], ['0050','元大台灣50','台股','TWD'],
@@ -8,7 +9,7 @@ const instruments = [
   ['MSFT','Microsoft','美股','USD'], ['GOOGL','Alphabet','美股','USD'], ['AMZN','Amazon','美股','USD'],
   ['META','Meta','美股','USD'], ['SPY','S&P 500 ETF','美股','USD'], ['QQQ','Nasdaq 100 ETF','美股','USD']
 ].map(([code,name,market,currency]) => ({code,name,market,currency}));
-const groups = ['全部','自選','台股','美股','加密'];
+const groups = ['全部','自選','台股','期貨','美股','加密'];
 const dateFormatter = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
 const format = number => number.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const signed = number => (number >= 0 ? '+' : '') + format(number);
@@ -18,7 +19,8 @@ try {
   const saved = JSON.parse(localStorage.getItem('pulse-favorites'));
   if (Array.isArray(saved)) favorites = new Set(saved);
 } catch {}
-let selected = instruments[0];
+let selected = instruments.find(symbol=>symbol.code==='BTC');
+const isFuture = symbol => symbol.code === 'TXF1!';
 let period = '1日';
 let group = '全部';
 let data = [];
@@ -76,16 +78,28 @@ function showCandle(row) {
   const time = period.endsWith('分') || period.endsWith('時')
     ? new Date(row.timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})
     : dateFormatter.format(row.timestamp);
-  const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],['量',row.volume?.toLocaleString('en-US',{maximumFractionDigits:4}) ?? '—']];
+  const volumeLabel = selected.market === '台股' && isIntraday() ? (selected.code === 'TAIEX' ? '成交額' : '量（張）') : '量';
+  const values = [['開',format(row.open)],['高',format(row.high)],['低',format(row.low)],['收',format(row.close)],[volumeLabel,row.volume?.toLocaleString('en-US',{maximumFractionDigits:4}) ?? '—']];
   $('ohlc').innerHTML = '<span>' + time + '</span>' + values.map(([label,value]) => '<span>'+label+' <b>'+value+'</b></span>').join('');
 }
 function updateSnapshot() {
   stopSnapshot?.();
   stopSnapshot = undefined;
   const live = isLive(selected);
-  $('snapshot').hidden = selected.market !== '台股';
+  const futures = isFuture(selected);
+  $('snapshot').hidden = selected.market !== '台股' && !futures;
   const index = selected.code === 'TAIEX';
-  $('personalQuote').hidden = index;
+  $('nightMarket').hidden = !index && !futures;
+  $('twseLink').hidden = futures;
+  if (futures) {
+    $('personalQuote').hidden = false;
+    $('personalQuote').textContent = personalKey ? '中斷富果' : '連接富果期貨';
+    $('snapshotPrice').textContent = '台指期近月 · 日盤＋夜盤';
+    $('snapshotMove').textContent = '';
+    $('snapshotTime').textContent = '需富果期權行情權限 · 換月未調整價差';
+    return;
+  }
+  $('personalQuote').hidden = index && !personalKey;
   $('personalQuote').textContent = personalKey ? '中斷富果' : '個人即時報價';
   if (selected.market !== '台股') return;
   $('twseLink').href = index ? 'https://mis.twse.com.tw/stock/index.jsp' : 'https://mis.twse.com.tw/stock/fibest.jsp?stock='+encodeURIComponent(selected.code);
@@ -105,6 +119,7 @@ function updateSnapshot() {
   const status = (message,invalid) => {
     if (invalid) {
       personalKey = '';
+      if (isIntraday()) stopLive?.();
       $('personalQuote').textContent = '個人即時報價';
     }
     $('snapshotTime').textContent = message;
@@ -117,14 +132,26 @@ function updateSnapshot() {
 }
 const quoteDialog = $('quoteDialog');
 const keyField = $('fugleKey');
+const isIntraday = () => period === '1分' || period === '1時';
+let pendingPeriod = '';
+function requestKey(requestedPeriod) {
+  pendingPeriod = requestedPeriod;
+  $('quoteTitle').textContent = requestedPeriod ? '連接台股 '+(requestedPeriod === '1分' ? '1 分' : '1 小時')+' K 線' : '個人台股即時報價';
+  if (isFuture(selected)) $('quoteTitle').textContent = '連接台指期 · 需富果期權行情權限';
+  quoteDialog.showModal();
+  keyField.focus();
+}
 $('personalQuote').addEventListener('click',() => {
   if (personalKey) {
     personalKey = '';
-    updateSnapshot();
+    if (isIntraday()) {
+      if (!isFuture(selected)) period = '1日';
+      showSymbol();
+      renderPeriods();
+    } else updateSnapshot();
     return;
   }
-  quoteDialog.showModal();
-  keyField.focus();
+  requestKey('');
 });
 function connectPersonalQuote() {
   const key = keyField.value.trim();
@@ -133,7 +160,11 @@ function connectPersonalQuote() {
   personalKey = key;
   keyField.value = '';
   quoteDialog.close();
-  updateSnapshot();
+  if (pendingPeriod || isIntraday()) {
+    period = pendingPeriod || period;
+    showSymbol();
+    renderPeriods();
+  } else updateSnapshot();
 }
 $('connectQuote').addEventListener('click',connectPersonalQuote);
 $('closeQuote').addEventListener('click',() => quoteDialog.close());
@@ -146,9 +177,18 @@ window.addEventListener('pagehide',() => {
   if (personalKey) {
     personalKey = '';
     stopSnapshot?.();
+    if ((selected.market === '台股' || isFuture(selected)) && isIntraday()) stopLive?.();
   }
 });
-window.addEventListener('pageshow',event => { if (event.persisted) updateSnapshot(); });
+window.addEventListener('pageshow',event => {
+  if (event.persisted && isFuture(selected)) showSymbol();
+  if (!event.persisted || selected.market !== '台股') return;
+  if (isIntraday()) {
+    period = '1日';
+    showSymbol();
+    renderPeriods();
+  } else updateSnapshot();
+});
 function configureUsPreview(us) {
   const showPreview = us && !usKey;
   const host = $('usPreview');
@@ -173,7 +213,7 @@ function configureUsPreview(us) {
     return false;
   }
   const query = new URLSearchParams({
-    symbol:ticker, interval:{'1日':'D','1週':'W','1月':'M'}[period], theme:'light',style:'1',
+    symbol:ticker, interval:{'1時':'60','1日':'D','1週':'W','1月':'M'}[period], theme:'light',style:'1',
     locale:'zh_TW',timezone:'America/New_York',hideideas:'1',hidesidetoolbar:'0',symboledit:'0'
   });
   const url = 'https://s.tradingview.com/widgetembed/?' + query;
@@ -202,7 +242,8 @@ function showSymbol() {
   const setQuote = (latest,delta,percent) => {
     if (live) updateListQuote(selected.code,latest,delta,percent,'24h · '+new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}));
     $('price').textContent = format(latest);
-    $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%)' + (live ? ' · 24h' : us ? ' · '+period+'線' : ' · 盤後') : '';
+    const caption = live ? '24h' : isIntraday() ? '較上一根 K 線' : us ? period+'線' : '盤後';
+    $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%) · '+caption : '';
     $('change').className = tone(percent);
   };
   data = [];
@@ -215,8 +256,11 @@ function showSymbol() {
   $('change').textContent = '';
   updateSnapshot();
   if (configureUsPreview(us)) { $('feed').textContent = '美股 · TradingView'; return; }
-  const subscribe = us ? (code,period,...handlers) => watchUsStock(code,period,usKey,...handlers) : live ? watchKraken : watchTwse;
-  stopLive = subscribe(selected.code,period,rows => {
+  if (isFuture(selected) && !personalKey) {
+    $('feed').textContent = '請連接富果期貨或開啟外部圖表';
+    return;
+  }
+  const onCandles = rows => {
       const previous = data;
       data = rows;
       const last = previous.at(-1);
@@ -229,19 +273,29 @@ function showSymbol() {
       } else chart.applyNewData(rows);
       $('export').disabled = !rows.length;
       if (!candleHovered) showCandle(next);
-  },setQuote,status => { $('feed').textContent = status; });
+  };
+  const onStatus = status => { $('feed').textContent = status; };
+  if (us) stopLive = watchUsStock(selected.code,period,usKey,onCandles,setQuote,onStatus);
+  else if (live) stopLive = watchKraken(selected.code,period,onCandles,setQuote,onStatus);
+  else if (isIntraday()) stopLive = watchTwIntraday(selected.code,period,personalKey,onCandles,setQuote,onStatus);
+  else stopLive = watchTwse(selected.code,period,onCandles,setQuote,onStatus);
 }
 function listButtons(node, labels, current, select) {
   node.replaceChildren(...labels.map(label => {
     const button = document.createElement('button');
-    button.textContent = label;
+    button.textContent = label === '1時' ? '1小時' : label;
     button.setAttribute('aria-pressed',String(label === current));
     button.addEventListener('click', () => select(label));
     return button;
   }));
 }
 function renderPeriods() {
-  listButtons($('periods'), isLive(selected) ? Object.keys(krakenIntervals) : twseIntervals, period, value => {
+  const periods = isFuture(selected) ? ['1分','1時'] : isLive(selected) ? Object.keys(krakenIntervals) : isUs(selected) ? Object.keys(usIntervals) : twseIntervals;
+  listButtons($('periods'), periods, period, value => {
+    if ((value === '1時' || value === '1分') && (selected.market === '台股' || isFuture(selected)) && !personalKey) {
+      requestKey(value);
+      return;
+    }
     period = value;
     showSymbol();
     renderPeriods();
@@ -250,7 +304,9 @@ function renderPeriods() {
 function pickSymbol(symbol) {
   if (selected === symbol) return;
   selected = symbol;
-  if (!isLive(selected) && !twseIntervals.includes(period)) period = '1日';
+  if (isFuture(selected) && !isIntraday()) period = '1分';
+  if (!isLive(selected) && !(isUs(selected) ? Object.keys(usIntervals) : twseIntervals).includes(period)) period = '1日';
+  if (selected.market === '台股' && isIntraday() && !personalKey) period = '1日';
   showSymbol();
   renderPeriods();
   renderSymbols();
@@ -344,6 +400,10 @@ function renderSymbols() {
     numeric.textContent = isLive(symbol) ? 'Kraken' : isUs(symbol) ? '—' : symbol.close ? format(symbol.close) : '證交所';
     const status = document.createElement('small');
     status.textContent = isLive(symbol) ? '即時' : isUs(symbol) ? '讀取報價' : symbol.date ? symbol.date + ' 盤後' : '盤後';
+    if (isFuture(symbol)) {
+      numeric.textContent = '富果';
+      status.textContent = '日夜盤';
+    }
     numeric.append(status);
     const movement = (value,suffix='') => {
       const cell = document.createElement('span');
@@ -625,7 +685,8 @@ $('export').addEventListener('click',() => {
   const url = URL.createObjectURL(new Blob(['\ufeffdate,open,high,low,close,volume\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = selected.code + '-' + period + (isLive(selected) ? '-kraken.csv' : isUs(selected) ? '-twelvedata.csv' : '-twse.csv');
+  const source = isLive(selected) ? 'kraken' : isUs(selected) ? 'twelvedata' : isIntraday() ? 'fugle' : 'twse';
+  anchor.download = selected.code + '-' + period + '-' + source + '.csv';
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 });
