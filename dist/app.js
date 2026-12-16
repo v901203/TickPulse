@@ -290,6 +290,11 @@ function listButtons(node, labels, current, select) {
   }));
 }
 function renderPeriods() {
+  const nightUrl = new URL($('nightMarket').href);
+  nightUrl.searchParams.set('interval',period === '1時' ? '60' : '1');
+  $('nightMarket').href = nightUrl.href;
+  const futureLink = document.querySelector('.futureRow .pick');
+  if (futureLink) futureLink.href = nightUrl.href;
   const periods = isFuture(selected) ? ['1分','1時'] : isLive(selected) ? Object.keys(krakenIntervals) : isUs(selected) ? Object.keys(usIntervals) : twseIntervals;
   listButtons($('periods'), periods, period, value => {
     if ((value === '1時' || value === '1分') && (selected.market === '台股' || isFuture(selected)) && !personalKey) {
@@ -385,7 +390,7 @@ function renderSymbols() {
       try { localStorage.setItem('pulse-favorites',JSON.stringify([...favorites])); } catch {}
       renderSymbols();
     });
-    const pick = document.createElement('button');
+    const pick = document.createElement(isFuture(symbol) ? 'a' : 'button');
     pick.className = 'pick';
     pick.setAttribute('aria-current',String(selected === symbol));
     const identity = document.createElement('span');
@@ -401,8 +406,12 @@ function renderSymbols() {
     const status = document.createElement('small');
     status.textContent = isLive(symbol) ? '即時' : isUs(symbol) ? '讀取報價' : symbol.date ? symbol.date + ' 盤後' : '盤後';
     if (isFuture(symbol)) {
-      numeric.textContent = '富果';
-      status.textContent = '日夜盤';
+      numeric.textContent = 'TradingView';
+      status.textContent = '日夜盤 ↗';
+      pick.href = $('nightMarket').href;
+      pick.target = '_blank';
+      pick.rel = 'noopener noreferrer';
+      pick.setAttribute('aria-label','在 TradingView 開啟 TXF1! 台指期日夜盤');
     }
     numeric.append(status);
     const movement = (value,suffix='') => {
@@ -414,9 +423,18 @@ function renderSymbols() {
     const cells = {numeric,status,delta:movement(symbol.delta),percent:movement(symbol.percent,'%')};
     quoteRows.set(symbol.code,cells);
     paintListQuote(cells,lastQuotes.get(symbol.code));
-    pick.append(identity,numeric,cells.delta,cells.percent);
-    pick.addEventListener('click',() => pickSymbol(symbol));
     row.append(star,pick);
+    pick.append(identity,numeric);
+    if (isFuture(symbol)) {
+      row.classList.add('futureRow');
+      const native = document.createElement('button');
+      native.textContent = '富果圖表';
+      native.onclick = () => pickSymbol(symbol);
+      row.append(native);
+    } else {
+      pick.append(cells.delta,cells.percent);
+      pick.addEventListener('click',() => pickSymbol(symbol));
+    }
     if (isUs(symbol)) refreshUsQuote(symbol);
     $('symbols').append(row);
   }
