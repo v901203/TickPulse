@@ -117,74 +117,29 @@ function watchKraken(code, period, onCandles, onQuote, onStatus) {
   };
 }
 
-const twseIntervals = ['1分','1時','1日','1週','1月'];
+const twseIntervals = ['1日','1週','1月'];
+const usIntervals = ['1時',...twseIntervals];
 
-function watchTwIntraday(code,period,key,onCandles,onQuote,onStatus) {
-  const minutes = period === '1分' ? 1 : 60;
-  const label = minutes+' 分 K';
-  const symbol = code === 'TAIEX' ? 'IX0001' : code;
-  const controller = new AbortController();
-  const candles = new Map();
-  let timer;
-  const futures = code === 'TXF1!';
-  const historyLoaded = new Set();
-  async function load(source,session) {
-    const historical = source === 'historical';
-    const market = futures ? 'futopt' : 'stock';
-    const ticker = futures && historical ? 'TXF' : symbol;
-    const params = new URLSearchParams({timeframe:minutes});
-    if (futures && historical) params.set('contractMonth','1!');
-    if (session === 'afterhours') params.set('session',session);
-    const url = 'https://api.fugle.tw/marketdata/v1.0/'+market+'/'+source+'/candles/'+encodeURIComponent(ticker)+'?'+params;
-    const response = await fetch(url,{
-      headers:{'X-API-KEY':key},cache:'no-store',redirect:'error',
-      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])
-    });
-    if (response.status === 404) return;
-    if ([401,403].includes(response.status)) throw new Error('金鑰無效或權限不足');
-    if (response.status === 429) throw new Error('已達查詢上限');
-    if (!response.ok) throw new Error('無法載入分 K');
-    const result = await response.json();
-    const matches = futures ? (historical ? result.product === 'TXF' : result.symbol?.startsWith('TXF')) : result.symbol === symbol;
-    if (!matches || !Array.isArray(result.data)) throw new Error('行情格式異常');
-    for (const bar of result.data) {
-      const timestamp = Date.parse(bar.date);
-      const {open,high,low,close,volume} = bar;
-      if (Number.isFinite(timestamp) && [open,high,low,close].every(Number.isFinite)) {
-        candles.set(timestamp,{timestamp,open,high,low,close,volume:volume ?? 0});
-      }
-    }
+async function delayedQuote(ticker,signal) {
+  const fields = ['time','open','high','low','close','volume'];
+  const suffixes = ticker === 'TAIFEX:TXF1!' ? ['[2]','[1]',''] : [''];
+  const columns = suffixes.flatMap(suffix=>fields.map(field=>field+suffix));
+  const params = new URLSearchParams({symbol:ticker,fields:[...columns,'change','change_abs','update_mode'].join(',')});
+  const response = await fetch('https://scanner.tradingview.com/symbol?'+params,{
+    signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),cache:'no-store'
+  });
+  if (!response.ok) throw new Error('報價連線失敗');
+  const quote = await response.json();
+  const rows = [];
+  for (const suffix of suffixes) {
+    const [time,open,high,low,close,volume] = fields.map(field=>quote[field+suffix]);
+    if (![time,open,high,low,close].every(Number.isFinite)) continue;
+    rows.push({timestamp:time*1000,open,high,low,close,volume:volume ?? undefined});
   }
-  async function refresh() {
-    let issue = '';
-    if (document.hidden) {
-      timer = setTimeout(refresh,minutes === 1 ? 15000 : 60000);
-      return;
-    }
-    for (const session of futures ? ['regular','afterhours'] : ['regular']) {
-      for (const source of historyLoaded.has(session) ? ['intraday'] : ['historical','intraday']) {
-        try {
-          await load(source,session);
-          if (source === 'historical') historyLoaded.add(session);
-        } catch (error) {
-          issue = error.name === 'Error' ? error.message : '行情連線失敗';
-        }
-        if (controller.signal.aborted) return;
-      }
-    }
-    const rows = [...candles.values()].sort((first,second)=>first.timestamp-second.timestamp);
-    if (rows.length) {
-      onCandles(rows);
-      const close = rows.at(-1).close;
-      const prior = rows.at(-2)?.close;
-      onQuote(close,prior ? close-prior : null,prior ? (close/prior-1)*100 : null);
-    }
-    onStatus('富果 · '+(issue || (rows.length ? label : '暫無分 K')));
-    timer = setTimeout(refresh,minutes === 1 ? 15000 : 60000);
-  }
-  onStatus('富果 · 讀取'+label);
-  refresh();
-  return () => { controller.abort(); clearTimeout(timer); };
+  if (!rows.length || rows.at(-1).timestamp !== quote.time*1000) throw new Error('暫無最新報價');
+  const delay = /^delayed_streaming_(\d+)$/.exec(quote.update_mode || '');
+  const caption = delay ? '延遲 '+Math.ceil(Number(delay[1])/60)+' 分鐘' : '可能延遲';
+  return {rows,delta:quote.change_abs,percent:quote.change,caption};
 }
 
 function watchTwse(code, period, onCandles, onQuote, onStatus) {
@@ -303,146 +258,4 @@ async function loadTwseCatalog() {
     return [{code,name,market:'台股',currency:'TWD',close:close>0?close:null,date,delta,percent:close>0 && previous>0 ? delta / previous * 100 : null}];
   });
   return {catalog,indexQuote};
-}
-
-function watchLocalTwseSnapshot(code,onSnapshot,onStatus) {
-  const controller = new AbortController();
-  let timer;
-  let lastTimestamp = 0;
-  let running = false;
-  let supported = true;
-  async function poll() {
-    if (controller.signal.aborted || document.hidden || running || !supported) return;
-    running = true;
-    try {
-      const response = await fetch('./api/twse-snapshot?code='+encodeURIComponent(code),{
-        cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8500)])
-      });
-      if (response.status === 404 && !response.headers.get('content-type')?.includes('application/json')) {
-        supported = false;
-        onStatus('請用本機行情服務，或開啟證交所即時頁');
-        return;
-      }
-      if (!response.ok) throw new Error('Snapshot unavailable');
-      const {quote} = await response.json();
-      if (controller.signal.aborted || !quote?.timestamp || quote.timestamp < lastTimestamp) return;
-      lastTimestamp = quote.timestamp;
-      const time = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium',hour12:false}).format(quote.timestamp);
-      const fresh = Math.abs(Date.now()-quote.timestamp)<30000;
-      onSnapshot(quote,time,fresh);
-    } catch {
-      if (!controller.signal.aborted) onStatus(lastTimestamp?'更新中斷，保留上一筆':'暫時無法取得成交快照');
-    } finally {
-      running = false;
-      if (!controller.signal.aborted && supported && !document.hidden) timer=setTimeout(poll,10000);
-    }
-  }
-  function visibility() {
-    clearTimeout(timer);
-    if (!document.hidden) poll();
-  }
-  document.addEventListener('visibilitychange',visibility);
-  poll();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-    document.removeEventListener('visibilitychange',visibility);
-  };
-}
-
-function watchFugleQuote(code,key,onSnapshot,onStatus) {
-  const controller = new AbortController();
-  const formatTime = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium',hour12:false});
-  let timer;
-  let running = false;
-  let stopped = false;
-  let shown = false;
-  async function poll() {
-    if (running || stopped || controller.signal.aborted || document.hidden) return;
-    running = true;
-    let delay = 10000;
-    try {
-      const url = 'https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/'+encodeURIComponent(code);
-      const response = await fetch(url,{
-        headers:{'X-API-KEY':key},cache:'no-store',redirect:'error',
-        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])
-      });
-      if (controller.signal.aborted) return;
-      if (response.status === 401 || response.status === 403) {
-        stopped = true;
-        onStatus('金鑰無效或沒有此行情權限',true);
-        return;
-      }
-      if (response.status === 429) {
-        delay = 60000;
-        onStatus('已達查詢上限，約一分鐘後重試');
-        return;
-      }
-      if (!response.ok) throw new Error('Quote unavailable');
-      const quote = await response.json();
-      if (controller.signal.aborted) return;
-      const trade = quote.lastTrade?.price ?? quote.closePrice;
-      const timestamp = (quote.lastTrade?.time ?? quote.closeTime) / 1000;
-      if (quote.symbol !== code || !Number.isFinite(trade) || trade <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) {
-        onStatus('富果目前沒有這檔商品的成交資料');
-        return;
-      }
-      const fresh = !quote.isClose && Math.abs(Date.now()-timestamp) < 30000;
-      onSnapshot({trade,timestamp,previousClose:quote.previousClose},formatTime.format(timestamp),fresh);
-      shown = true;
-    } catch {
-      if (!controller.signal.aborted) onStatus(shown ? '富果更新中斷，保留上一筆成交' : '暫時無法連線到富果');
-    } finally {
-      running = false;
-      if (!stopped && !controller.signal.aborted && !document.hidden) timer = setTimeout(poll,delay);
-    }
-  }
-  function visibility() {
-    clearTimeout(timer);
-    if (!document.hidden) poll();
-  }
-  document.addEventListener('visibilitychange',visibility);
-  poll();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-    document.removeEventListener('visibilitychange',visibility);
-  };
-}
-const usIntervals = {'1時':'1h','1日':'1day','1週':'1week','1月':'1month'};
-function watchUsStock(code,period,key,onCandles,onQuote,onStatus) {
-  const controller = new AbortController();
-  onStatus('Twelve Data · 載入美股');
-  async function load() {
-    const query = new URLSearchParams({symbol:code,interval:usIntervals[period],outputsize:'300',country:'United States'});
-    if (period === '1時') query.set('timezone','UTC');
-    const response = await fetch('https://api.twelvedata.com/time_series?'+query,{
-      headers:{Authorization:'apikey '+key},cache:'no-store',redirect:'error',
-      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])
-    });
-    const payload = await response.json();
-    if (controller.signal.aborted) return;
-    const errorCode = Number(payload.code || response.status);
-    if ([401,403].includes(errorCode)) { onStatus('Twelve Data · 金鑰無效或方案未開放'); return; }
-    if (errorCode === 429) { onStatus('Twelve Data · 已達查詢上限'); return; }
-    if (!response.ok || payload.meta?.symbol !== code || payload.meta.currency !== 'USD' || !Array.isArray(payload.values)) {
-      onStatus('Twelve Data · 暫無此商品資料');
-      return;
-    }
-    const rows = payload.values.flatMap(item => {
-      const timestamp = Date.parse(period === '1時' ? item.datetime.replace(' ','T')+'Z' : item.datetime+'T12:00:00Z');
-      const {open,high,low,close,volume} = item;
-      const prices = [open,high,low,close].map(Number);
-      if (!Number.isFinite(timestamp) || !prices.every(value => Number.isFinite(value) && value > 0)) return [];
-      return [{timestamp,open:prices[0],high:prices[1],low:prices[2],close:prices[3],volume:Number(volume)||0}];
-    }).sort((a,b) => a.timestamp-b.timestamp);
-    if (!rows.length) { onStatus('Twelve Data · 暫無 K 線'); return; }
-    onCandles(rows);
-    const close = rows.at(-1).close;
-    const previous = rows.at(-2)?.close;
-    onQuote(close,previous ? close-previous : null,previous ? (close/previous-1)*100 : null);
-    onStatus('Twelve Data · 美股 '+period+'線');
-  }
-  load().catch(() => { if (!controller.signal.aborted) onStatus('Twelve Data · 暫時無法連線'); });
-  return () => controller.abort();
 }
