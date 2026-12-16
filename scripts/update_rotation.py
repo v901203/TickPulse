@@ -1,4 +1,4 @@
-"""Build the latest 41 TWSE industry turnover reports for the static chart."""
+"""Build the latest 45 TWSE industry turnover reports for the static chart."""
 
 import json
 import re
@@ -78,10 +78,10 @@ def main():
             item = report(day)
             if item:
                 reports.append(item)
-        if len(reports) == 41:
+        if len(reports) == 45:
             break
         cursor -= timedelta(days=1)
-    if len(reports) != 41:
+    if len(reports) != 45:
         raise ValueError("Insufficient history")
     themes = json.loads(OUTPUT.with_name("themes.json").read_text("utf-8"))
     codes = {code for members in themes.values() for code in members}

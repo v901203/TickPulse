@@ -86,7 +86,8 @@ function stop() {
   timer=undefined;
   byId('play').textContent=frames.length && position===frames.length-1 ? '重播' : '播放';
 }
-function makeFrames(reports) {
+function makeFrames(reports,days) {
+  const weightSum = days*(days+1)/2;
   const heatHistory = reports.map((report, index) => {
     const heat = new Map();
     if (index < period) return heat;
@@ -99,17 +100,28 @@ function makeFrames(reports) {
     }
     return heat;
   });
-  return reports.slice(period+1).map((today,i)=>{
-    const index = i+period+1;
+  function weightedHeat(index,name) {
+    let total = 0;
+    for (let offset=0; offset<days; offset++) {
+      const entry = heatHistory[index-offset].get(name);
+      if (!entry) return NaN;
+      total += entry.delta*(days-offset);
+    }
+    return total/weightSum;
+  }
+  const first = Math.max(period+days,reports.length-20);
+  return reports.slice(first).map((today,i)=>{
+    const index = i+first;
     const items=[];
     const yesterday=reports[index-1];
-    for (const [name,{average,delta}] of heatHistory[index]) {
-      const prior = heatHistory[index-1].get(name);
-      if (!prior) continue;
+    for (const [name,{average}] of heatHistory[index]) {
+      const delta = weightedHeat(index,name);
+      const prior = weightedHeat(index-1,name);
+      if (!Number.isFinite(delta) || !Number.isFinite(prior)) continue;
       const amount=today.amounts.get(name);
       const share=100*amount/today.total;
       const shareGain=share-100*yesterday.amounts.get(name)/yesterday.total;
-      items.push({name,amount,average,share,shareGain,delta,accel:delta-prior.delta});
+      items.push({name,amount,average,share,shareGain,delta,accel:delta-prior});
     }
     return {date:today.date,items:items.sort((a,b)=>b.amount-a.amount)};
   });
@@ -123,7 +135,7 @@ function select(name) {
   byId('members').textContent=themeMode ? '代表股　'+Object.entries(themes[name]).map(([code,label])=>label+' '+code).join('、') : '';
   const details=byId('details');
   details.replaceChildren();
-  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['占比較昨日',change(item.shareGain)],['前 20 日均額',money(item.average)+' 億元'],['相對均額',signedPercent(item.delta)],['熱度日變化',change(item.accel)]]) {
+  for(const [k,v] of [['成交金額',money(item.amount)+' 億元'],['當日占比',pct(item.share)],['占比較昨日',change(item.shareGain)],['前 20 日均額',money(item.average)+' 億元'],['成交熱度',signedPercent(item.delta)],['熱度日變化',change(item.accel)]]) {
     const dt=document.createElement('dt'),dd=document.createElement('dd');
     dt.textContent=k;dd.textContent=v;details.append(dt,dd);
   }
@@ -167,7 +179,7 @@ function draw() {
     button.style.zIndex=String(100-Math.round(radius*90));
     button.textContent=item.name;
     button.dataset.value=signedPercent(item.delta);
-    button.title=item.name+' · 相對均額 '+signedPercent(item.delta)+' · 熱度日變化 '+change(item.accel);
+    button.title=item.name+' · 成交熱度 '+signedPercent(item.delta)+' · 熱度日變化 '+change(item.accel);
     button.setAttribute('aria-label',button.title);
     const row=byId('sectorRows').insertRow(),choice=document.createElement('button');
     choice.textContent=item.name;choice.onclick=()=>select(item.name);
@@ -191,10 +203,12 @@ function showView(date) {
       return {date:row.date, amounts:groups,total};
     });
     if (reports.length < period+2) throw new Error('比較日期不足');
-    const nextFrames = makeFrames(reports);
-    if(nextFrames.some(frame=>!frame.items.length)) throw new Error('缺少可比較產業');
+    const days = Number(byId('smoothing').value);
+    const daily = makeFrames(reports,1);
+    const nextFrames = days === 1 ? daily : makeFrames(reports,days);
+    if(!nextFrames.length || nextFrames.some(frame=>!frame.items.length)) throw new Error('缺少可比較產業');
     frames=nextFrames;
-    const all=frames.flatMap(frame=>frame.items);
+    const all=[...daily,...makeFrames(reports,3),...makeFrames(reports,5)].flatMap(frame=>frame.items);
     bounds={x:Math.max(50,50*Math.ceil(Math.max(...all.map(i=>i.delta))/50)),
             y:Math.max(50,50*Math.ceil(Math.max(...all.map(i=>Math.abs(i.accel)))/50)),
             amount:Math.max(...all.map(i=>i.amount))};
@@ -214,6 +228,7 @@ async function refresh() {
   stop();
   byId('reload').disabled=true;
   byId('view').disabled=true;
+  byId('smoothing').disabled=true;
   try {
     const [history,groups]=await Promise.all(['sector_data.json','themes.json'].map(async file=>{
       const response=await fetch('./data/'+file,{cache:'no-cache'});
@@ -225,7 +240,7 @@ async function refresh() {
     showView();
 
   } catch(error) { byId('dates').textContent='無法更新 · '+error.message; }
-  finally { byId('reload').disabled=false;byId('view').disabled=!frames.length; }
+  finally { byId('reload').disabled=false;byId('view').disabled=!frames.length;byId('smoothing').disabled=!frames.length; }
 }
 function start(){
   finishMotion();
@@ -258,7 +273,7 @@ function jump(n){
 byId('timeline').oninput=e=>jump(Number(e.target.value));
 byId('prev').onclick=()=>jump(position-1);
 byId('next').onclick=()=>jump(position+1);
-byId('view').onchange=()=>{
+byId('smoothing').onchange=byId('view').onchange=()=>{
   stop();
   themeMode=byId('view').value==='theme';
   showView(frames[position].date);
