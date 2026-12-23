@@ -40,6 +40,18 @@ def market(date=""):
 
 
 date, prices, stocks = market()
+profiles = json.loads(subprocess.check_output(["curl", "-fsSL", "--retry", "3", "--max-time", "45",
+    "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"]))
+companies = {row["公司代號"]: row for row in profiles}
+industries = dict(enumerate("水泥 食品 塑膠 紡織纖維 電機機械 電器電纜 化學生技 玻璃陶瓷 造紙 鋼鐵 橡膠 汽車 電子 建材營造 航運 觀光餐旅 金融保險 貿易百貨 綜合 其他 化學 生技醫療 油電燃氣 半導體 電腦週邊 光電 通信網路 電子零組件 電子通路 資訊服務 其他電子 文化創意 農業科技 電子商務".split(), 1))
+industries.update({35:"綠能環保",36:"數位雲端",37:"運動休閒",38:"居家生活"})
+for stock in stocks:
+    profile = companies.get(stock["code"], {})
+    shares = profile.get("已發行普通股數或TDR原股發行股數", "").strip().replace(",", "")
+    stock["cap"] = round(stock["close"]*int(shares)) if shares.isdigit() else 0
+    stock["sector"] = industries.get(int(profile.get("產業別") or 0), "其他")
+if not any(stock["cap"] for stock in stocks):
+    raise ValueError("Missing company share counts")
 margin = report("marginTrading/MI_MARGN", "selectType=ALL")
 if margin["date"] != date:
     price_date, prices, _ = market(margin["date"])
