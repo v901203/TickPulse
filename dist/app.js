@@ -83,6 +83,8 @@ function showCandle(row) {
 }
 function watchSnapshot(symbol,onCandles,setQuote) {
   const futures = isFuture(symbol);
+  const hourly = symbol.code === 'TAIEX' && period === '1時';
+  const recentHours = new Map();
   const ticker = futures ? 'TAIFEX:TXF1!' : 'TWSE:'+(symbol.code === 'TAIEX' ? 'IX0001' : symbol.code);
   const controller = new AbortController();
   let timer;
@@ -96,17 +98,23 @@ function watchSnapshot(symbol,onCandles,setQuote) {
     running = true;
     clearTimeout(timer);
     try {
-      if (futures && !history.length) {
+      if ((futures || hourly) && !history.length) {
         try {
-          const response = await fetch('./data/tx_daily.json',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]),cache:'no-cache'});
-          if (response.ok) history = await response.json();
+          const response = await fetch(hourly ? './data/taiex_hours.json' : './data/tx_daily.json',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]),cache:'no-cache'});
+          if (response.ok) {
+            const saved = await response.json();
+            history = hourly ? Object.values(saved).flat() : saved;
+          }
           if (controller.signal.aborted) return;
-          if (history.length) onCandles(history);
+          if (history.length) {
+            onCandles(history);
+            if (hourly) $('feed').textContent = '證交所 · 歷史小時線';
+          }
         } catch {
           if (controller.signal.aborted) return;
         }
       }
-      const {rows,delta,percent,caption} = await delayedQuote(ticker,controller.signal);
+      const {rows,hour,delta,percent,caption} = await delayedQuote(ticker,controller.signal,hourly);
       if (controller.signal.aborted) return;
       const latest = rows.at(-1);
       const date = dateFormatter.format(latest.timestamp);
@@ -116,6 +124,14 @@ function watchSnapshot(symbol,onCandles,setQuote) {
       $('snapshotMove').className = delta ? tone(delta) : '';
       $('snapshotTime').textContent = 'TradingView · '+caption+' · 日 K 起始日 '+date+' · 查詢 '+time+'（台北）';
       updateListQuote(symbol.code,latest.close,delta,percent,date+' · '+caption);
+      if (hourly) {
+        if (hour && hour.timestamp>(history.at(-1)?.timestamp ?? 0)) recentHours.set(hour.timestamp,hour);
+        const candles=history.concat([...recentHours.values()].sort((first,second)=>first.timestamp-second.timestamp));
+        if (candles.length) onCandles(candles);
+        setQuote(latest.close,delta,percent);
+        $('feed').textContent = '加權指數 · '+candles.length+' 根小時線';
+        return;
+      }
       const bars = history.length ? history.concat(rows.filter(row=>row.timestamp>history.at(-1).timestamp)) : rows;
       onCandles(bars);
       if (futures) {
@@ -189,7 +205,7 @@ function showSymbol() {
   const setQuote = (latest,delta,percent) => {
     if (live) updateListQuote(selected.code,latest,delta,percent,'24h · '+new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}));
     $('price').textContent = format(latest);
-    const caption = live ? '24h' : isFuture(selected) ? '日漲跌' : '盤後';
+    const caption = live ? '24h' : (isFuture(selected) || (selected.code === 'TAIEX' && period === '1時')) ? '日漲跌' : '盤後';
     $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%) · '+caption : '';
     $('change').className = tone(percent);
   };
@@ -226,8 +242,8 @@ function showSymbol() {
     stopLive = watchKraken(selected.code,period,onCandles,setQuote,onStatus);
     return;
   }
-  if (isFuture(selected)) {
-    onStatus('台指期 · 讀取日夜盤');
+  if (isFuture(selected) || (selected.code === 'TAIEX' && period === '1時')) {
+    onStatus('讀取行情中');
     stopSnapshot = watchSnapshot(selected,onCandles,setQuote);
     return;
   }
@@ -263,7 +279,7 @@ function listButtons(node, labels, current, select) {
   }));
 }
 function renderPeriods() {
-  const periods = isFuture(selected) ? ['1日'] : isLive(selected) ? Object.keys(krakenIntervals) : isUs(selected) ? usIntervals : twseIntervals;
+  const periods = isFuture(selected) ? ['1日'] : isLive(selected) ? Object.keys(krakenIntervals) : isUs(selected) || selected.code === 'TAIEX' ? usIntervals : twseIntervals;
   listButtons($('periods'), periods, period, value => {
 
     period = value;
@@ -274,7 +290,7 @@ function renderPeriods() {
 function pickSymbol(symbol) {
   if (selected === symbol) return;
   selected = symbol;
-  if (isFuture(selected) || (!isLive(selected) && !(isUs(selected) ? usIntervals : twseIntervals).includes(period))) period = '1日';
+  if (isFuture(selected) || (!isLive(selected) && !(isUs(selected) || selected.code === 'TAIEX' ? usIntervals : twseIntervals).includes(period))) period = '1日';
   showSymbol();
   renderPeriods();
   renderSymbols();

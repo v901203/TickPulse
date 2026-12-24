@@ -120,10 +120,11 @@ function watchKraken(code, period, onCandles, onQuote, onStatus) {
 const twseIntervals = ['1日','1週','1月'];
 const usIntervals = ['1時',...twseIntervals];
 
-async function delayedQuote(ticker,signal) {
+async function delayedQuote(ticker,signal,hourly=false) {
   const fields = ['time','open','high','low','close','volume'];
   const suffixes = ticker === 'TAIFEX:TXF1!' ? ['[2]','[1]',''] : [''];
   const columns = suffixes.flatMap(suffix=>fields.map(field=>field+suffix));
+  if (hourly) columns.push(...fields.slice(0,5).map(field=>field+'|60'));
   const params = new URLSearchParams({symbol:ticker,fields:[...columns,'change','change_abs','update_mode'].join(',')});
   const response = await fetch('https://scanner.tradingview.com/symbol?'+params,{
     signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),cache:'no-store'
@@ -139,7 +140,9 @@ async function delayedQuote(ticker,signal) {
   if (!rows.length || rows.at(-1).timestamp !== quote.time*1000) throw new Error('暫無最新報價');
   const delay = /^delayed_streaming_(\d+)$/.exec(quote.update_mode || '');
   const caption = delay ? '延遲 '+Math.ceil(Number(delay[1])/60)+' 分鐘' : '可能延遲';
-  return {rows,delta:quote.change_abs,percent:quote.change,caption};
+  const [time,open,high,low,close] = fields.slice(0,5).map(field=>quote[field+'|60']);
+  const hour = [time,open,high,low,close].every(Number.isFinite) ? {timestamp:time*1000,open,high,low,close} : null;
+  return {rows,hour,delta:quote.change_abs,percent:quote.change,caption};
 }
 
 function watchTwse(code, period, onCandles, onQuote, onStatus) {
