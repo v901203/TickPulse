@@ -191,6 +191,8 @@ function configureUsPreview(us) {
   return true;
 }
 function showSymbol() {
+  $('privateHours').hidden = !(selected.market === '台股' && selected.code !== 'TAIEX' && period === '1時');
+  $('fileStatus').textContent = '';
   stopLive?.();
   stopSnapshot?.();
   reloadDrawings();
@@ -238,6 +240,17 @@ function showSymbol() {
       if (!candleHovered) showCandle(next);
   };
   const onStatus = status => { $('feed').textContent = status; };
+  if (!$('privateHours').hidden) {
+    $('snapshot').hidden = true;
+    let rows;
+    try { rows = JSON.parse(localStorage.getItem('private-hours-' + selected.code)); } catch {}
+    if (rows?.length) {
+      onCandles(rows);
+      $('price').textContent = format(rows.at(-1).close);
+      onStatus('私人資料 · ' + rows.length + ' 根小時線');
+    } else onStatus('請匯入 ' + selected.code + ' 的成交 CSV');
+    return;
+  }
   if (live) {
     stopLive = watchKraken(selected.code,period,onCandles,setQuote,onStatus);
     return;
@@ -278,8 +291,50 @@ function listButtons(node, labels, current, select) {
     return button;
   }));
 }
+function privateTradeHours(text, code) {
+  const lines = text.trim().split(/\r?\n/);
+  const cells = line => line.split(',').map(cell=>cell.trim().replace(/^"(.*)"$/, '$1'));
+  const header = cells(lines.shift()).map(name=>name.toLowerCase());
+  const columns = ['symbol','date','time','price','volume'].map(name=>header.indexOf(name));
+  if (columns.includes(-1)) throw new Error('缺少必要欄位，請核對 CSV 標題');
+  const hours = new Map();
+  for (const [index,line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const values = cells(line);
+    const [symbol,date,time,priceText,volumeText] = columns.map(column=>values[column]);
+    if (symbol !== code) continue;
+    const stamp = Date.parse(date+'T'+time+'+08:00');
+    const price = Number(priceText), volume = Number(volumeText);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/.test(time) ||
+        !Number.isFinite(stamp) || !Number.isFinite(price) || price<=0 || !volumeText || !Number.isSafeInteger(volume) || volume<0)
+      throw new Error('第 '+(index+2)+' 列的時間、成交價或成交量有誤');
+    if (time<'09:00:00' || time.slice(0,8)>'13:30:00') continue;
+    const timestamp = Math.floor(stamp/3600000)*3600000;
+    const bar = hours.get(timestamp) || {timestamp,first:stamp,last:stamp,open:price,high:price,low:price,close:price,volume:0};
+    if (stamp<bar.first) { bar.first=stamp; bar.open=price; }
+    if (stamp>=bar.last) { bar.last=stamp; bar.close=price; }
+    bar.high=Math.max(bar.high,price);
+    bar.low=Math.min(bar.low,price);
+    bar.volume+=volume;
+    hours.set(timestamp,bar);
+  }
+  if (!hours.size) throw new Error('找不到 '+code+' 的一般交易時段成交資料');
+  return [...hours.values()].sort((a,b)=>a.timestamp-b.timestamp);
+}
+$('tradeFile').onchange = async event => {
+  const file = event.target.files[0], symbol = selected;
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const rows = privateTradeHours(await file.text(),symbol.code);
+    localStorage.setItem('private-hours-'+symbol.code,JSON.stringify(rows));
+    if (selected===symbol && period==='1時') showSymbol();
+  } catch (error) {
+    if (selected===symbol) $('fileStatus').textContent = '匯入失敗：'+error.message;
+  }
+};
 function renderPeriods() {
-  const periods = isFuture(selected) ? ['1日'] : isLive(selected) ? Object.keys(krakenIntervals) : isUs(selected) || selected.code === 'TAIEX' ? usIntervals : twseIntervals;
+  const periods = isFuture(selected) ? ['1日'] : isLive(selected) ? Object.keys(krakenIntervals) : isUs(selected) || selected.market === '台股' ? usIntervals : twseIntervals;
   listButtons($('periods'), periods, period, value => {
 
     period = value;
@@ -290,7 +345,7 @@ function renderPeriods() {
 function pickSymbol(symbol) {
   if (selected === symbol) return;
   selected = symbol;
-  if (isFuture(selected) || (!isLive(selected) && !(isUs(selected) || selected.code === 'TAIEX' ? usIntervals : twseIntervals).includes(period))) period = '1日';
+  if (isFuture(selected) || (!isLive(selected) && !(isUs(selected) || selected.market === '台股' ? usIntervals : twseIntervals).includes(period))) period = '1日';
   showSymbol();
   renderPeriods();
   renderSymbols();
@@ -669,7 +724,7 @@ $('export').addEventListener('click',() => {
   const url = URL.createObjectURL(new Blob(['\ufeffdate,open,high,low,close,volume\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const anchor = document.createElement('a');
   anchor.href = url;
-  const source = isLive(selected) ? 'kraken' : isFuture(selected) ? 'tradingview' : 'twse';
+  const source = !$('privateHours').hidden ? 'private' : isLive(selected) ? 'kraken' : isFuture(selected) ? 'tradingview' : 'twse';
   anchor.download = selected.code + '-' + period + '-' + source + '.csv';
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
