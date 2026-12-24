@@ -248,7 +248,7 @@ function showSymbol() {
       onCandles(rows);
       $('price').textContent = format(rows.at(-1).close);
       onStatus('私人資料 · ' + rows.length + ' 根小時線');
-    } else onStatus('請匯入 ' + selected.code + ' 的成交 CSV');
+    } else stopLive = watchStockHours(selected.code,onCandles,setQuote,onStatus);
     return;
   }
   if (live) {
