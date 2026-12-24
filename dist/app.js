@@ -207,7 +207,7 @@ function showSymbol() {
   const setQuote = (latest,delta,percent) => {
     if (live) updateListQuote(selected.code,latest,delta,percent,'24h · '+new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}));
     $('price').textContent = format(latest);
-    const caption = live ? '24h' : (isFuture(selected) || (selected.code === 'TAIEX' && period === '1時')) ? '日漲跌' : '盤後';
+    const caption = live ? '24h' : (isFuture(selected) || (selected.market === '台股' && period === '1時')) ? '日漲跌' : '盤後';
     $('change').textContent = Number.isFinite(percent) ? signed(delta) + ' (' + signed(percent) + '%) · '+caption : '';
     $('change').className = tone(percent);
   };

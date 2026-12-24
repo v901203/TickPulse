@@ -262,3 +262,49 @@ async function loadTwseCatalog() {
   });
   return {catalog,indexQuote};
 }
+
+function watchStockHours(code,onCandles,setQuote,onStatus) {
+  const controller = new AbortController();
+  const key = 'pulse-delayed-hours-'+code;
+  const bars = new Map();
+  try {
+    for (const row of JSON.parse(localStorage.getItem(key) || '[]')) bars.set(row.timestamp,row);
+  } catch {}
+  const ordered = () => [...bars.values()].sort((a,b)=>a.timestamp-b.timestamp).slice(-150);
+  if (bars.size) onCandles(ordered());
+  onStatus('讀取 '+code+' 延遲小時線');
+  const names = ['time','open','high','low','close','volume'];
+  const fields = ['[1]',''].flatMap(offset=>names.map(name=>name+offset+'|60'));
+  const query = new URLSearchParams({symbol:'TWSE:'+code,fields:[...fields,'change','change_abs'].join(',')});
+  let timer;
+  async function refresh() {
+    try {
+      const response = await fetch('https://scanner.tradingview.com/symbol?'+query,{
+        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),cache:'no-store'
+      });
+      if (!response.ok) throw new Error();
+      const quote = await response.json();
+      if (controller.signal.aborted) return;
+      let received = false;
+      for (const offset of ['[1]','']) {
+        const [time,open,high,low,close,volume] = names.map(name=>quote[name+offset+'|60']);
+        if (![time,open,high,low,close].every(Number.isFinite)) continue;
+        const timestamp = time*1000;
+        bars.set(timestamp,{timestamp,open,high,low,close,volume:volume ?? undefined});
+        received = true;
+      }
+      if (!received) throw new Error();
+      const rows = ordered();
+      try { localStorage.setItem(key,JSON.stringify(rows)); } catch {}
+      onCandles(rows);
+      setQuote(rows.at(-1).close,quote.change_abs,Number.isFinite(quote.change_abs) ? quote.change : null);
+      onStatus('TradingView · 可能延遲 · '+rows.length+' 根小時線');
+    } catch {
+      if (!controller.signal.aborted) onStatus(bars.size ? '更新中斷 · 顯示已儲存小時線' : '暫無小時行情 · 可匯入成交 CSV');
+    } finally {
+      if (!controller.signal.aborted) timer=setTimeout(refresh,60000);
+    }
+  }
+  refresh();
+  return () => { controller.abort(); clearTimeout(timer); };
+}
